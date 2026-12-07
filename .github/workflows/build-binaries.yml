@@ -45,33 +45,3 @@ jobs:
           asset_name: etcu-esp32s3-${{ github.ref_name }}.bin
           tag: ${{ github.ref }}
           overwrite: true
-
-      - name: Generate firmware manifest
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # Получаем данные о релизе (тег, название, описание/changelog и список файлов)
-          gh release view ${{ github.ref_name }} --json tagName,name,body,publishedAt,assets \
-            --jq --arg hw "ESP32-S3" --arg sw "${{ github.ref_name }}" '{
-              name: (.name // "ETCU Firmware"),
-              description: (.body // "Firmware release for ETCU"),
-              software_version: $sw,
-              hardware_version: $hw,
-              published_at: .publishedAt,
-              firmwares: [.assets[] | {
-                name: .name,
-                url: .url,
-                size: .size
-              }]
-            }' > manifest.json
-
-      - name: Commit and push manifest.json
-        run: |
-          git config --local user.email "github-actions[bot]@https://github.com"
-          git config --local user.name "github-actions[bot]"
-          git fetch origin main
-          git checkout main
-          git add manifest.json
-          git diff --staged --quiet || git commit -m "chore: update firmware manifest for ${{ github.ref_name }} [skip ci]"
-          git push origin main
-
