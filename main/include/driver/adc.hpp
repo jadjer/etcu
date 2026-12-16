@@ -67,7 +67,19 @@ class ADC {
   ADC(ADC&&) noexcept = delete;
   auto operator=(ADC&&) noexcept -> ADC& = delete;
 
-  constexpr ~ADC() noexcept = default;
+  ~ADC() noexcept {
+#if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
+    for (auto& handle : m_calibration_handles) {
+      if (handle != nullptr) {
+        adc_cali_delete_scheme_curve_fitting(handle);
+      }
+    }
+#endif
+
+    if (m_handle != nullptr) {
+      adc_oneshot_del_unit(m_handle);
+    }
+  }
 
   auto init() noexcept -> bool {
     static constexpr adc_oneshot_unit_init_cfg_t handle_config{
@@ -90,6 +102,7 @@ class ADC {
 
   template <std::uint8_t ChannelId>
   auto configure_channel() noexcept -> bool {
+    static_assert(ChannelId < calibration_size, "ADC channel index out of range");
     static constexpr auto esp_channel{static_cast<adc_channel_t>(ChannelId)};
     static constexpr auto channel_index{static_cast<std::size_t>(ChannelId)};
     static constexpr adc_oneshot_chan_cfg_t channel_config{
@@ -124,6 +137,7 @@ class ADC {
   template <std::uint8_t ChannelId, typename T>
     requires std::is_convertible_v<int, T>
   auto get_value(T& value) const noexcept -> bool {
+    static_assert(ChannelId < calibration_size, "ADC channel index out of range");
     static constexpr auto esp_channel{static_cast<adc_channel_t>(ChannelId)};
 
     if (m_handle == nullptr) [[unlikely]] {
@@ -145,6 +159,7 @@ class ADC {
   template <std::uint8_t ChannelId, typename T>
     requires std::is_convertible_v<int, T>
   auto get_voltage(T& value) const noexcept -> bool {
+    static_assert(ChannelId < calibration_size, "ADC channel index out of range");
     static constexpr auto channel_index{static_cast<std::size_t>(ChannelId)};
 
     int raw_value = 0;

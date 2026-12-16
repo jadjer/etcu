@@ -49,11 +49,11 @@ struct EngineData {
   std::uint8_t speed{0};
   std::int32_t ect_temp{0};
   std::int32_t iat_temp{0};
-  std::uint8_t ect_voltage{0};
-  std::uint8_t iat_voltage{0};
-  std::uint8_t tps_percent{0};
-  std::uint8_t tps_voltage{0};
-  std::uint8_t map_voltage{0};
+  float ect_voltage{0};
+  float iat_voltage{0};
+  std::uint16_t tps_percent{0};
+  float tps_voltage{0};
+  float map_voltage{0};
   std::uint8_t map_pressure{99};
   std::uint8_t ignition_advance{0};
   std::uint16_t rpm{0};
@@ -65,6 +65,7 @@ template <class DriverUart, class DriverGPIO>
   requires concepts::UART<DriverUart> && concepts::GPIO<DriverGPIO>
 class ECU {
   static constexpr std::uint8_t header{0x72};
+  static constexpr std::uint8_t response_header{0x02};
   static constexpr std::size_t table_count{3};
   static constexpr std::size_t header_size{2};
   static constexpr std::size_t payload_size{17};
@@ -112,7 +113,7 @@ class ECU {
         continue;
       }
 
-      if (ECUMessage<header_size + probe_size> response{}; m_protocol.receive_message(response)) {
+      if (ECUMessage<header_size + probe_size> response{}; m_protocol.receive_message(response) && response.header == response_header) {
         m_active_tables_buffer[found_count++] = table;
       }
     }
@@ -132,7 +133,7 @@ class ECU {
 
       ECUMessage<header_size + payload_size> response{};
 
-      if (!m_protocol.receive_message(response)) [[unlikely]] {
+      if (!m_protocol.receive_message(response) || response.header != response_header) [[unlikely]] {
         return false;
       }
 
@@ -231,7 +232,7 @@ class ECU {
     telemetry.rpm = type::RPM{m_engine_data.rpm};
     telemetry.speed = type::Speed{m_engine_data.speed};
     telemetry.map = type::Pressure{m_engine_data.map_pressure};
-    telemetry.tps = type::Position{static_cast<std::int32_t>(std::roundf(m_engine_data.tps_percent))};
+    telemetry.tps = type::Position{static_cast<std::int32_t>(std::roundf(static_cast<float>(m_engine_data.tps_percent)))};
     telemetry.battery = type::Voltage{m_engine_data.battery_voltage};
     telemetry.air = type::Temperature{m_engine_data.iat_temp};
     telemetry.coolant = type::Temperature{m_engine_data.ect_temp};

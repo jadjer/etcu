@@ -42,6 +42,17 @@ struct AcceleratorCalibrationData {
   AccPositionRange hall_a{};
   AccPositionRange hall_b{};
 
+  [[nodiscard]] constexpr auto is_valid() const noexcept -> bool {
+    static constexpr std::uint16_t min_span{10};
+    auto const check_range = [](AccPositionRange const& range) {
+      auto const min = range.min.get();
+      auto const max = range.max.get();
+      return max <= AccPosition::value_max && min < max && (max - min) >= min_span;
+    };
+
+    return check_range(hall_a) && check_range(hall_b);
+  }
+
   [[nodiscard]] auto operator<=>(AcceleratorCalibrationData const&) const = default;
 };
 
@@ -59,6 +70,13 @@ struct ServoCalibrationData {
   std::uint32_t version{0};
 
   ServoPositionRange position{};
+
+  [[nodiscard]] constexpr auto is_valid() const noexcept -> bool {
+    static constexpr std::uint16_t min_span{10};
+    auto const min = position.min.get();
+    auto const max = position.max.get();
+    return max <= ServoPosition::value_max && min < max && (max - min) >= min_span;
+  }
 
   [[nodiscard]] auto operator<=>(ServoCalibrationData const&) const = default;
 };
@@ -78,6 +96,8 @@ struct Calibration {
         .servo_max = servo.position.max.get(),
     };
   }
+
+  [[nodiscard]] constexpr auto is_valid() const noexcept -> bool { return servo.is_valid() && accelerator.is_valid(); }
 
   [[nodiscard]] auto operator<=>(Calibration const&) const = default;
 };

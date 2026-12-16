@@ -19,20 +19,21 @@
 #pragma once
 
 #include <NimBLECharacteristic.h>
+#include <cstring>
 
 #include "common/atomic_container.hpp"
 #include "type/calibration.hpp"
 
-namespace type {
-struct Calibration;
-}
 namespace bluetooth::callback {
 
 class CalibrationCallback : public NimBLECharacteristicCallbacks {
   common::AtomicContainer<type::Calibration>& m_calibration;
+  common::AtomicContainer<bool>& m_config_writable;
 
  public:
-  constexpr explicit CalibrationCallback(common::AtomicContainer<type::Calibration>& calibration) noexcept : m_calibration(calibration) {}
+  constexpr explicit CalibrationCallback(common::AtomicContainer<type::Calibration>& calibration,
+                                         common::AtomicContainer<bool>& config_writable) noexcept
+      : m_calibration(calibration), m_config_writable(config_writable) {}
 
   CalibrationCallback(CalibrationCallback const&) noexcept = delete;
   auto operator=(CalibrationCallback const&) noexcept -> CalibrationCallback& = delete;
@@ -50,28 +51,37 @@ class CalibrationCallback : public NimBLECharacteristicCallbacks {
   }
 
   auto onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) -> void override {
-    if (characteristic->getLength() != sizeof(type::dto::CalibrationDTO)) [[unlikely]] {
+    if (!m_config_writable.load()) [[unlikely]] {
       return;
     }
 
-    const auto [hall_a_min, hall_a_max, hall_b_min, hall_b_max, servo_min, servo_max] = characteristic->getValue<type::dto::CalibrationDTO>();
-
-    if (hall_a_min >= hall_a_max || hall_b_min >= hall_b_max || servo_min >= servo_max || hall_a_max > type::limit::acc_pos_max ||
-        hall_b_max > type::limit::acc_pos_max || servo_max > type::limit::servo_pos_max) [[unlikely]] {
+    auto const value = characteristic->getValue();
+    if (value.size() != sizeof(type::dto::CalibrationDTO)) [[unlikely]] {
       return;
     }
+
+    type::dto::CalibrationDTO calibration_dto{};
+    std::memcpy(&calibration_dto, value.data(), sizeof(calibration_dto));
+
+    auto const [hall_a_min, hall_a_max, hall_b_min, hall_b_max, servo_min, servo_max] = calibration_dto;
 
     type::Calibration const calibration{
         .servo =
             type::ServoCalibrationData{
+                .version = type::ServoCalibrationData::current_version,
                 .position = {servo_min, servo_max},
             },
         .accelerator =
             type::AcceleratorCalibrationData{
+                .version = type::AcceleratorCalibrationData::current_version,
                 .hall_a = {.min = hall_a_min, .max = hall_a_max},
                 .hall_b = {.min = hall_b_min, .max = hall_b_max},
             },
     };
+
+    if (!calibration.is_valid()) [[unlikely]] {
+      return;
+    }
 
     m_calibration.store(calibration);
   }

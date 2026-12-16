@@ -19,12 +19,15 @@
 #pragma once
 
 #include <NimBLEDevice.h>
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #include "bluetooth/callbacks/calibration_callback.hpp"
+#include "bluetooth/callbacks/control_callback.hpp"
 #include "bluetooth/callbacks/ota_callback.hpp"
 #include "bluetooth/callbacks/server_callback.hpp"
 #include "bluetooth/callbacks/system_info_callback.hpp"
-#include "callbacks/control_callback.hpp"
 #include "common/atomic_container.hpp"
 #include "config/constants.hpp"
 #include "type/calibration.hpp"
@@ -35,6 +38,16 @@
 namespace bluetooth {
 
 class BLEManager {
+  struct ScopedLock {
+    SemaphoreHandle_t semaphore;
+
+    explicit ScopedLock(SemaphoreHandle_t const sem) noexcept : semaphore{sem} { xSemaphoreTake(semaphore, portMAX_DELAY); }
+    ~ScopedLock() noexcept { xSemaphoreGive(semaphore); }
+
+    ScopedLock(ScopedLock const&) = delete;
+    auto operator=(ScopedLock const&) -> ScopedLock& = delete;
+  };
+
   NimBLEServer* m_server{nullptr};
   NimBLECharacteristic* m_ota_characteristic{nullptr};
   NimBLECharacteristic* m_control_characteristic{nullptr};
@@ -49,11 +62,16 @@ class BLEManager {
   callback::SystemInfoCallback m_system_info_callback{};
   callback::CalibrationCallback m_calibration_callback;
 
+  mutable SemaphoreHandle_t m_send_mutex{nullptr};
+
  public:
-  constexpr explicit BLEManager(common::AtomicContainer<type::Control>& control,
-                                common::AtomicContainer<type::Calibration>& calibration,
-                                common::AtomicContainer<type::OTAChunk<constants::bluetooth::OTAPayloadSize>>& ota_chunk) noexcept
-      : m_ota_callback(ota_chunk), m_control_callback(control), m_calibration_callback(calibration) {}
+  explicit BLEManager(common::AtomicContainer<type::Control>& control,
+                      common::AtomicContainer<type::Calibration>& calibration,
+                      common::AtomicContainer<type::OTAChunk<constants::bluetooth::OTAPayloadSize>>& ota_chunk,
+                      common::AtomicContainer<bool>& config_writable) noexcept
+      : m_ota_callback(ota_chunk),
+        m_control_callback(control, config_writable),
+        m_calibration_callback(calibration, config_writable) {}
 
   constexpr BLEManager() noexcept = delete;
 
@@ -63,10 +81,21 @@ class BLEManager {
   BLEManager(BLEManager&&) noexcept = delete;
   auto operator=(BLEManager&&) noexcept -> BLEManager& = delete;
 
-  ~BLEManager() noexcept = default;
+  ~BLEManager() noexcept {
+    if (m_send_mutex != nullptr) {
+      vSemaphoreDelete(m_send_mutex);
+    }
+  }
 
   [[nodiscard]] auto init() noexcept -> type::SystemError {
     esp_log_level_set("NimBLE", ESP_LOG_WARN);
+
+    if (m_send_mutex == nullptr) {
+      m_send_mutex = xSemaphoreCreateMutex();
+      if (m_send_mutex == nullptr) [[unlikely]] {
+        return type::SystemError::BluetoothInitFailed;
+      }
+    }
 
     if (!NimBLEDevice::init(constants::system::Name.data())) [[unlikely]] {
       return type::SystemError::BluetoothInitFailed;
@@ -86,17 +115,29 @@ class BLEManager {
     NimBLEDevice::setSecurityRespKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);
 
     m_server = NimBLEDevice::createServer();
+    if (m_server == nullptr) [[unlikely]] {
+      return type::SystemError::BluetoothInitFailed;
+    }
+
     m_server->setCallbacks(&m_server_callback);
     m_server->advertiseOnDisconnect(true);
 
     NimBLEService* service = m_server->createService(constants::bluetooth::ServiceUUID.data());
+    if (service == nullptr) [[unlikely]] {
+      return type::SystemError::BluetoothInitFailed;
+    }
 
-    m_ota_characteristic = service->createCharacteristic(constants::bluetooth::OTACharUUID.data(), WRITE | NOTIFY | WRITE_ENC);
-    m_control_characteristic = service->createCharacteristic(constants::bluetooth::ControlCharUUID.data(), READ | WRITE | NOTIFY | READ_ENC | WRITE_ENC);
-    m_warning_characteristic = service->createCharacteristic(constants::bluetooth::WarningCharUUID.data(), NOTIFY);
-    m_telemetry_characteristic = service->createCharacteristic(constants::bluetooth::TelemetryCharUUID.data(), READ | NOTIFY | READ_ENC);
-    m_calibration_characteristic = service->createCharacteristic(constants::bluetooth::CalibrationCharUUID.data(), READ | WRITE | READ_ENC | WRITE_ENC);
-    m_system_info_characteristic = service->createCharacteristic(constants::bluetooth::SysInfoCharUUID.data(), READ | READ_ENC);
+    m_ota_characteristic = service->createCharacteristic(constants::bluetooth::OTACharUUID.data(), WRITE | NOTIFY | READ_AUTHEN | WRITE_AUTHEN);
+    m_control_characteristic = service->createCharacteristic(constants::bluetooth::ControlCharUUID.data(), READ | WRITE | NOTIFY | READ_AUTHEN | WRITE_AUTHEN);
+    m_warning_characteristic = service->createCharacteristic(constants::bluetooth::WarningCharUUID.data(), READ | NOTIFY | READ_AUTHEN);
+    m_telemetry_characteristic = service->createCharacteristic(constants::bluetooth::TelemetryCharUUID.data(), READ | NOTIFY | READ_AUTHEN);
+    m_calibration_characteristic = service->createCharacteristic(constants::bluetooth::CalibrationCharUUID.data(), READ | WRITE | READ_AUTHEN | WRITE_AUTHEN);
+    m_system_info_characteristic = service->createCharacteristic(constants::bluetooth::SysInfoCharUUID.data(), READ | READ_AUTHEN);
+
+    if (m_ota_characteristic == nullptr || m_control_characteristic == nullptr || m_warning_characteristic == nullptr ||
+        m_telemetry_characteristic == nullptr || m_calibration_characteristic == nullptr || m_system_info_characteristic == nullptr) [[unlikely]] {
+      return type::SystemError::BluetoothInitFailed;
+    }
 
     m_ota_characteristic->setCallbacks(&m_ota_callback);
     m_control_characteristic->setCallbacks(&m_control_callback);
@@ -104,17 +145,24 @@ class BLEManager {
     m_system_info_characteristic->setCallbacks(&m_system_info_callback);
 
     NimBLEAdvertising* advertising = m_server->getAdvertising();
+    if (advertising == nullptr) [[unlikely]] {
+      return type::SystemError::BluetoothInitFailed;
+    }
+
     advertising->setName(constants::system::Name.data());
     advertising->addServiceUUID(service->getUUID());
     advertising->enableScanResponse(true);
     advertising->setMinInterval(32);
     advertising->setMaxInterval(64);
-    advertising->start();
+    if (!advertising->start()) [[unlikely]] {
+      return type::SystemError::BluetoothInitFailed;
+    }
 
     return type::SystemError::None;
   }
 
   [[nodiscard]] auto isConnected() const noexcept -> bool { return m_server_callback.isConnected(); }
+  [[nodiscard]] auto mtu() const noexcept -> std::uint16_t { return m_server_callback.getMtu(); }
 
   [[nodiscard]] auto send_telemetry(type::SystemTelemetry const& data) const noexcept -> type::SystemError {
     if (!isConnected()) {
@@ -124,6 +172,12 @@ class BLEManager {
     if (m_telemetry_characteristic == nullptr) {
       return type::SystemError::BluetoothInitFailed;
     }
+
+    if (m_send_mutex == nullptr) [[unlikely]] {
+      return type::SystemError::BluetoothInitFailed;
+    }
+
+    ScopedLock const lock{m_send_mutex};
 
     if (type::dto::SystemTelemetryDTO const system_telemetry = data.to_dto(); !m_telemetry_characteristic->notify(system_telemetry)) [[unlikely]] {
       return type::SystemError::BluetoothSendFailed;
@@ -141,6 +195,12 @@ class BLEManager {
       return type::SystemError::BluetoothInitFailed;
     }
 
+    if (m_send_mutex == nullptr) [[unlikely]] {
+      return type::SystemError::BluetoothInitFailed;
+    }
+
+    ScopedLock const lock{m_send_mutex};
+
     if (!m_ota_characteristic->notify(status)) [[unlikely]] {
       return type::SystemError::BluetoothSendFailed;
     }
@@ -157,6 +217,12 @@ class BLEManager {
       return type::SystemError::BluetoothInitFailed;
     }
 
+    if (m_send_mutex == nullptr) [[unlikely]] {
+      return type::SystemError::BluetoothInitFailed;
+    }
+
+    ScopedLock const lock{m_send_mutex};
+
     if (type::dto::ControlDTO const control_dto = control.to_dto(); !m_control_characteristic->notify(control_dto)) [[unlikely]] {
       return type::SystemError::BluetoothSendFailed;
     }
@@ -172,6 +238,12 @@ class BLEManager {
     if (m_warning_characteristic == nullptr) {
       return type::SystemError::BluetoothInitFailed;
     }
+
+    if (m_send_mutex == nullptr) [[unlikely]] {
+      return type::SystemError::BluetoothInitFailed;
+    }
+
+    ScopedLock const lock{m_send_mutex};
 
     if (!m_warning_characteristic->notify(warning)) [[unlikely]] {
       return type::SystemError::BluetoothSendFailed;

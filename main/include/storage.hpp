@@ -86,9 +86,10 @@ class Storage {
     static constexpr std::uint32_t data_version{T::current_version};
     static constexpr std::string_view data_name{T::name};
 
+    T local_data{};
     std::size_t required_size{data_size};
 
-    if (esp_err_t const error = nvs_get_blob(m_handle, data_name.data(), &data, &required_size); error != ESP_OK) [[unlikely]] {
+    if (esp_err_t const error = nvs_get_blob(m_handle, data_name.data(), &local_data, &required_size); error != ESP_OK) [[unlikely]] {
       return false;
     }
 
@@ -96,9 +97,11 @@ class Storage {
       return false;
     }
 
-    if (data.version != data_version) [[unlikely]] {
+    if (local_data.version != data_version) [[unlikely]] {
       return false;
     }
+
+    data = local_data;
 
     return true;
   }

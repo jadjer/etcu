@@ -37,11 +37,11 @@ class SystemErrors {
   constexpr ~SystemErrors() noexcept = default;
 
   auto update(type::SystemError const device_mask, type::SystemError const active_errors) noexcept -> void {
-    type::SystemError current = m_errors_mask.load(std::memory_order_relaxed);
+    type::SystemError current = m_errors_mask.load(std::memory_order_acquire);
 
     while (true) {
       if (type::SystemError const next = (current & ~device_mask) | (active_errors & device_mask);
-          m_errors_mask.compare_exchange_weak(current, next, std::memory_order_release, std::memory_order_relaxed)) {
+          m_errors_mask.compare_exchange_weak(current, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
         break;
       }
     }
@@ -52,11 +52,11 @@ class SystemErrors {
       return;
     }
 
-    type::SystemError current = m_errors_mask.load(std::memory_order_relaxed);
+    type::SystemError current = m_errors_mask.load(std::memory_order_acquire);
 
     while (true) {
       if (type::SystemError const next = current | active_errors;
-          m_errors_mask.compare_exchange_weak(current, next, std::memory_order_release, std::memory_order_relaxed)) {
+          m_errors_mask.compare_exchange_weak(current, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
         break;
       }
     }
@@ -67,23 +67,23 @@ class SystemErrors {
       return;
     }
 
-    type::SystemError current = m_errors_mask.load(std::memory_order_relaxed);
+    type::SystemError current = m_errors_mask.load(std::memory_order_acquire);
 
     while (true) {
       if (type::SystemError const next = current & ~active_errors;
-          m_errors_mask.compare_exchange_weak(current, next, std::memory_order_release, std::memory_order_relaxed)) {
+          m_errors_mask.compare_exchange_weak(current, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
         break;
       }
     }
   }
 
-  auto reset() noexcept -> void { m_errors_mask.store(type::SystemError::None, std::memory_order_relaxed); }
+  auto reset() noexcept -> void { m_errors_mask.store(type::SystemError::None, std::memory_order_release); }
 
   [[nodiscard]] auto has(type::SystemError const err_or_group) const noexcept -> bool {
-    return type::has_error(m_errors_mask.load(std::memory_order_relaxed), err_or_group);
+    return type::has_error(m_errors_mask.load(std::memory_order_acquire), err_or_group);
   }
 
-  [[nodiscard]] auto has_any() const noexcept -> bool { return type::has_error(m_errors_mask.load(std::memory_order_relaxed)); }
+  [[nodiscard]] auto has_any() const noexcept -> bool { return type::has_error(m_errors_mask.load(std::memory_order_acquire)); }
 
-  [[nodiscard]] auto get_error_mask() const noexcept -> type::SystemError { return m_errors_mask.load(std::memory_order_relaxed); }
+  [[nodiscard]] auto get_error_mask() const noexcept -> type::SystemError { return m_errors_mask.load(std::memory_order_acquire); }
 };

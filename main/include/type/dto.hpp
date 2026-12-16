@@ -84,8 +84,8 @@ struct ECUTelemetryDTO {
   primitive::Pressure map{0};         // 1
   primitive::Position tps{0};         // 2
   primitive::Voltage battery{0};      // 4
-  primitive::Temperature air{0};      // 1
-  primitive::Temperature coolant{0};  // 1
+  primitive::Temperature air{0};      // 2
+  primitive::Temperature coolant{0};  // 2
 
 } __attribute__((packed));
 
@@ -96,7 +96,7 @@ struct ServoTelemetryDTO {
   primitive::Current current{0};          // 2
   primitive::Voltage voltage{0};          // 4
   primitive::ServoPosition position{0};   // 2
-  primitive::Temperature temperature{0};  // 1
+  primitive::Temperature temperature{0};  // 2
 
 } __attribute__((packed));
 
@@ -123,8 +123,8 @@ struct SystemTelemetryDTO {
   bool is_guard_active{false};                      // 1
   bool is_brake_enabled{false};                     // 1
   primitive::Position throttle_position{0};         // 2
-  ECUTelemetryDTO ecu_telemetry{};                  // 15
-  ServoTelemetryDTO servo_telemetry{};              // 12
+  ECUTelemetryDTO ecu_telemetry{};                  // 17
+  ServoTelemetryDTO servo_telemetry{};              // 13
   CruiseTelemetryDTO cruise_telemetry{};            // 16
   AcceleratorTelemetryDTO accelerator_telemetry{};  // 6
   SystemState system_state{SystemState::Off};       // 1
@@ -136,10 +136,10 @@ static_assert(sizeof(CruiseDTO) == 22);
 static_assert(sizeof(ControlDTO) == 30);
 static_assert(sizeof(CalibrationDTO) == 12);
 static_assert(sizeof(SystemInfoDTO) == 48);
-static_assert(sizeof(ECUTelemetryDTO) == 15);
-static_assert(sizeof(ServoTelemetryDTO) == 12);
+static_assert(sizeof(ECUTelemetryDTO) == 17);
+static_assert(sizeof(ServoTelemetryDTO) == 13);
 static_assert(sizeof(CruiseTelemetryDTO) == 16);
 static_assert(sizeof(AcceleratorTelemetryDTO) == 6);
-static_assert(sizeof(SystemTelemetryDTO) == 58);
+static_assert(sizeof(SystemTelemetryDTO) == 61);
 
 }  // namespace type::dto

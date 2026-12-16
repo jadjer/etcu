@@ -46,7 +46,7 @@ static constexpr primitive::Speed speed_max{200};
 static constexpr primitive::Current current_min{0};
 static constexpr primitive::Current current_max{2500};
 
-static constexpr primitive::Temperature temperature_min{0};
+static constexpr primitive::Temperature temperature_min{-40};
 static constexpr primitive::Temperature temperature_max{150};
 
 static constexpr primitive::MilliSec milli_sec_min{0};

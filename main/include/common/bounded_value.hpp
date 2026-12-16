@@ -31,8 +31,24 @@ struct BoundedValue {
 
   T value{value_min};
 
+  static constexpr auto clamp_value(float const raw) noexcept -> T {
+    if (!(raw == raw)) [[unlikely]] {
+      return value_min;
+    }
+
+    if (raw < static_cast<float>(value_min)) {
+      return value_min;
+    }
+
+    if (raw > static_cast<float>(value_max)) {
+      return value_max;
+    }
+
+    return static_cast<T>(raw);
+  }
+
   constexpr BoundedValue(std::convertible_to<float> auto const val) noexcept  // NOLINT
-      : value{static_cast<T>(std::clamp(static_cast<float>(val), static_cast<float>(value_min), static_cast<float>(value_max)))} {}
+      : value{clamp_value(static_cast<float>(val))} {}
 
   constexpr BoundedValue() = default;
 
@@ -52,6 +68,10 @@ struct BoundedValue {
     return BoundedValue{static_cast<float>(value) * static_cast<float>(other.value)};
   }
   constexpr auto operator/(BoundedValue const& other) const noexcept -> BoundedValue {
+    if (other.value == 0) [[unlikely]] {
+      return BoundedValue{value_min};
+    }
+
     return BoundedValue{static_cast<float>(value) / static_cast<float>(other.value)};
   }
   constexpr auto operator+(BoundedValue const& other) const noexcept -> BoundedValue {
@@ -66,6 +86,10 @@ struct BoundedValue {
     return BoundedValue{static_cast<float>(value) * static_cast<float>(other)};
   }
   constexpr auto operator/(std::convertible_to<float> auto const other) const noexcept -> BoundedValue {
+    if (other == 0) [[unlikely]] {
+      return BoundedValue{value_min};
+    }
+
     return BoundedValue{static_cast<float>(value) / static_cast<float>(other)};
   }
   constexpr auto operator+(std::convertible_to<float> auto const other) const noexcept -> BoundedValue {

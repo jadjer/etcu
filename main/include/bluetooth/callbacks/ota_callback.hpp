@@ -19,6 +19,7 @@
 #pragma once
 
 #include <NimBLECharacteristic.h>
+#include <cstring>
 
 #include "common/atomic_container.hpp"
 #include "config/constants.hpp"
@@ -42,11 +43,15 @@ class OTACallback : public NimBLECharacteristicCallbacks {
   ~OTACallback() noexcept override = default;
 
   auto onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) -> void override {
-    if (characteristic->getLength() != sizeof(type::dto::OTAChunkDTO<constants::bluetooth::OTAPayloadSize>)) [[unlikely]] {
+    auto const value = characteristic->getValue();
+    if (value.size() != sizeof(type::dto::OTAChunkDTO<constants::bluetooth::OTAPayloadSize>)) [[unlikely]] {
       return;
     }
 
-    auto const [firmware_size, total, index, data] = characteristic->getValue<type::dto::OTAChunkDTO<constants::bluetooth::OTAPayloadSize>>();
+    type::dto::OTAChunkDTO<constants::bluetooth::OTAPayloadSize> chunk_dto{};
+    std::memcpy(&chunk_dto, value.data(), sizeof(chunk_dto));
+
+    auto const [firmware_size, total, index, data] = chunk_dto;
 
     auto const chunk = type::OTAChunk{
         .firmware_size = firmware_size,

@@ -20,6 +20,7 @@
 
 #include <NimBLEServer.h>
 #include <atomic>
+#include <cstdint>
 
 namespace bluetooth::callback {
 
@@ -27,6 +28,7 @@ class ServerCallback : public NimBLEServerCallbacks {
   static constexpr std::uint32_t default_pin{123456};
 
   std::atomic<bool> m_connected{false};
+  std::atomic<std::uint16_t> m_mtu{23};
 
  public:
   constexpr ServerCallback() noexcept = default;
@@ -39,12 +41,14 @@ class ServerCallback : public NimBLEServerCallbacks {
 
   ~ServerCallback() noexcept override = default;
 
-  auto onConnect(NimBLEServer* server, NimBLEConnInfo& connInfo) -> void override { m_connected.store(true, std::memory_order_relaxed); }
+  auto onConnect(NimBLEServer* server, NimBLEConnInfo& connInfo) -> void override {
+    m_mtu.store(connInfo.getMTU(), std::memory_order_release);
+    m_connected.store(true, std::memory_order_release);
+  }
 
   auto onDisconnect(NimBLEServer* server, NimBLEConnInfo&, int const reason) -> void override {
-    m_connected.store(false, std::memory_order_relaxed);
-
-    NimBLEDevice::startAdvertising();
+    m_connected.store(false, std::memory_order_release);
+    m_mtu.store(23, std::memory_order_release);
   }
 
   auto onPassKeyDisplay() -> std::uint32_t override { return default_pin; }
@@ -55,7 +59,8 @@ class ServerCallback : public NimBLEServerCallbacks {
     NimBLEDevice::injectConfirmPasskey(connInfo, is_pin_match);
   }
 
-  [[nodiscard]] auto isConnected() const noexcept -> bool { return m_connected.load(std::memory_order_relaxed); }
+  [[nodiscard]] auto isConnected() const noexcept -> bool { return m_connected.load(std::memory_order_acquire); }
+  [[nodiscard]] auto getMtu() const noexcept -> std::uint16_t { return m_mtu.load(std::memory_order_acquire); }
 };
 
 }  // namespace bluetooth::callback

@@ -23,6 +23,8 @@
 #include <limits>
 #include <type_traits>
 
+#include <esp_timer.h>
+
 #include "bluetooth/ble_manager.hpp"
 #include "common/atomic_container.hpp"
 #include "controller_cruise.hpp"
@@ -83,18 +85,35 @@ concept ServoConcept = requires(T servo, type::ServoCalibrationData const& calib
   { servo.set_calibration(calibration_data) } noexcept -> std::same_as<void>;
   { servo.set_position(position) } noexcept -> std::same_as<type::SystemError>;
   { servo.get_telemetry(telemetry) } noexcept -> std::same_as<type::SystemError>;
+  { servo.disable_power() } noexcept -> std::same_as<void>;
 };
 
 template <class Accelerator, class Servo, class ECU, class ModeButton, class Indicator, class Brake, class Guard>
   requires AcceleratorConcept<Accelerator> && ServoConcept<Servo> && ECUConcept<ECU> && ButtonConcept<ModeButton> && IndicatorConcept<Indicator> &&
            SwitchConcept<Brake> && SwitchConcept<Guard>
 class Controller {
+  static constexpr std::uint64_t ota_timeout_us{10'000'000};
+  static constexpr std::size_t ota_min_mtu{constants::bluetooth::OTAPayloadSize + 11};
+
   static constexpr type::ServoCalibrationData servo_calibration_factory{
       .position{.min = 600, .max = 1250},
   };
   static constexpr type::AcceleratorCalibrationData accelerator_calibration_factory{
       .hall_a{.min = 650, .max = 1350},
       .hall_b{.min = 320, .max = 690},
+  };
+  static constexpr type::Control control_factory{
+      .version = type::Control::current_version,
+      .cruise =
+          {
+              .rpm{.min = 1000, .max = 6000},
+              .pid{.p = 0.0f, .i = 0.0f, .d = 0.0f},
+              .speed{.min = 20, .max = 120},
+              .limiter_up = 100,
+              .limiter_down = 100,
+          },
+      .servo{.min = 0, .max = 1000},
+      .accelerator{.min = 0, .max = 1000},
   };
 
   struct DriveTelemetry {
@@ -114,8 +133,10 @@ class Controller {
   common::AtomicContainer<type::Control> m_control{};
   common::AtomicContainer<DriveTelemetry> m_driver_telemetry{};
   common::AtomicContainer<type::Calibration> m_calibration{};
-  common::AtomicContainer<type::SystemState> m_system_state{type::SystemState::Normal};
+  common::AtomicContainer<type::SystemState> m_system_state{type::SystemState::Off};
   common::AtomicContainer<bool> m_system_ready{false};
+  common::AtomicContainer<bool> m_fault_latched{false};
+  common::AtomicContainer<bool> m_config_writable{false};
   common::AtomicContainer<type::ECUTelemetry> m_ecu_telemetry{};
   common::AtomicContainer<type::OTAChunk<constants::bluetooth::OTAPayloadSize>> m_ota_chunk{};
 
@@ -126,9 +147,11 @@ class Controller {
   SystemErrors m_system_errors;
 
   std::size_t m_chunk_index{std::numeric_limits<std::size_t>::max()};
+  std::uint64_t m_ota_last_activity_us{0};
+  bool m_servo_ready{false};
   type::Control m_last_control{};
   type::Calibration m_last_calibration{};
-  bluetooth::BLEManager m_ble_manager{m_control, m_calibration, m_ota_chunk};
+  bluetooth::BLEManager m_ble_manager{m_control, m_calibration, m_ota_chunk, m_config_writable};
 
   auto report_bluetooth(type::SystemError const error) noexcept -> void {
     static constexpr type::SystemError transient_errors = type::SystemError::BluetoothConnFailed | type::SystemError::BluetoothSendFailed;
@@ -303,6 +326,18 @@ class Controller {
 
   ~Controller() noexcept = default;
 
+  auto shutdown_safe() noexcept -> void {
+    m_cruise.disable();
+    m_indicator.turn_off();
+    m_system_state.store(type::SystemState::Off);
+    m_system_ready.store(false);
+    m_fault_latched.store(true);
+    if (m_servo_ready) {
+      m_system_errors.set(m_servo.set_position(type::Position{0}));
+    }
+    m_servo.disable_power();
+  }
+
   auto init() noexcept -> bool {
     Logger::init();
 
@@ -318,21 +353,46 @@ class Controller {
       return false;
     }
 
-    m_system_errors.set(m_ecu.init());
-    m_system_errors.set(m_servo.init());
-    m_system_errors.set(m_brake.init());
-    m_system_errors.set(m_guard.init());
-    m_system_errors.set(m_mode_button.init());
-    m_system_errors.set(m_accelerator.init());
-    m_system_errors.set(m_ble_manager.init());
-    m_system_errors.set(m_indicator.init());
-
-    if (m_system_errors.has(type::ErrorMaskServo)) {
-      return m_logger.log_error("Servo init fault"), false;
+    if (type::SystemError const error = m_ecu.init(); error != type::SystemError::None) {
+      m_system_errors.set(error);
     }
 
-    if (m_system_errors.has(type::ErrorMaskAccelerator)) {
-      return m_logger.log_error("Accelerator init fault"), false;
+    if (type::SystemError const error = m_servo.init(); error != type::SystemError::None) {
+      m_system_errors.set(error);
+      m_logger.log_error("Servo init fault");
+      return false;
+    }
+
+    m_servo_ready = true;
+
+    if (type::SystemError const error = m_accelerator.init(); error != type::SystemError::None) {
+      m_system_errors.set(error);
+      m_logger.log_error("Accelerator init fault");
+      return false;
+    }
+
+    if (type::SystemError const error = m_brake.init(); error != type::SystemError::None) {
+      m_system_errors.set(error);
+      m_logger.log_error("Brake init fault");
+      return false;
+    }
+
+    if (type::SystemError const error = m_guard.init(); error != type::SystemError::None) {
+      m_system_errors.set(error);
+      m_logger.log_error("Guard init fault");
+      return false;
+    }
+
+    if (type::SystemError const error = m_mode_button.init(); error != type::SystemError::None) {
+      m_system_errors.set(error);
+    }
+
+    if (type::SystemError const error = m_ble_manager.init(); error != type::SystemError::None) {
+      m_system_errors.set(error);
+    }
+
+    if (type::SystemError const error = m_indicator.init(); error != type::SystemError::None) {
+      m_system_errors.set(error);
     }
 
     m_logger.log_info("Initialization...Done");
@@ -343,15 +403,21 @@ class Controller {
   auto configure() noexcept -> bool {
     m_logger.log_info("Configuration...");
 
-    if (m_storage.load(m_last_control)) {
-      m_control.store(m_last_control);
+    if (!m_storage.load(m_last_control) || !m_last_control.is_valid()) {
+      m_logger.log_warn("Control factory defaults loading...");
+      m_last_control = control_factory;
+      if (!m_storage.save(m_last_control)) {
+        m_logger.log_error("Control factory save error");
+      }
     }
+
+    m_control.store(m_last_control);
 
     auto load_or_factory = [this](auto& out_calib, auto const& factory_calib, auto& device, const char* name) {
       using CalibrationType = std::remove_cvref_t<decltype(out_calib)>;
       auto temp = factory_calib;
 
-      if (!m_storage.load(temp)) {
+      if (!m_storage.load(temp) || !temp.is_valid()) {
         m_logger.log_warn("%s factory calibration loading...", name);
         temp = factory_calib;
         temp.version = CalibrationType::current_version;
@@ -387,21 +453,51 @@ class Controller {
 
     auto const [size, total, index, data] = m_ota_chunk.load();
 
-    if (size == 0 || index == m_chunk_index) {
-      return;
-    }
-
     auto handle_error = [this](const char* msg) {
       m_logger.log_error(msg);
       m_ota_manager.abort();
       report_bluetooth(m_ble_manager.send_ota_status(type::OTAStatus::Error));
-      m_system_state.store(type::SystemState::Normal);
+      if (m_system_state.load() == type::SystemState::Update) {
+        m_system_state.store(type::SystemState::Normal);
+      }
       m_chunk_index = std::numeric_limits<std::size_t>::max();
+      m_ota_last_activity_us = 0;
       m_ota_chunk.store(type::OTAChunk<constants::bluetooth::OTAPayloadSize>{});
     };
 
+    if (m_ota_manager.is_active()) {
+      std::uint64_t const now_us = static_cast<std::uint64_t>(esp_timer_get_time());
+      if (!m_ble_manager.isConnected() || (m_ota_last_activity_us != 0 && now_us - m_ota_last_activity_us > ota_timeout_us)) {
+        return handle_error("OTA timeout or disconnected");
+      }
+
+      if (state == type::SystemState::Off) {
+        return handle_error("OTA aborted: system disabled");
+      }
+
+      if (state != type::SystemState::Update) {
+        return handle_error("OTA state mismatch");
+      }
+    }
+
+    if (size == 0) {
+      return;
+    }
+
+    if (index == m_chunk_index) {
+      if (m_ota_manager.is_active() && size == m_ota_manager.firmware_size() && index < total) {
+        m_ota_last_activity_us = static_cast<std::uint64_t>(esp_timer_get_time());
+        report_bluetooth(m_ble_manager.send_ota_status(type::OTAStatus::ReadyForNext));
+      }
+      return;
+    }
+
     if (state != type::SystemState::Normal && state != type::SystemState::Update) {
       return handle_error("System not ready for update. Abort update");
+    }
+
+    if (!m_ble_manager.isConnected()) {
+      return handle_error("OTA requires BLE connection");
     }
 
     std::size_t const expected_total = (static_cast<std::size_t>(size) + constants::bluetooth::OTAPayloadSize - 1) / constants::bluetooth::OTAPayloadSize;
@@ -411,18 +507,33 @@ class Controller {
     }
 
     if (!m_ota_manager.is_active()) {
+      if (state != type::SystemState::Normal) {
+        return handle_error("OTA must start from normal state");
+      }
+
       if (index != 0) {
         return handle_error("OTA sequence error");
       }
 
+      if (m_ble_manager.mtu() < ota_min_mtu) {
+        return handle_error("OTA refused: negotiated MTU too small");
+      }
+
+      type::ECUTelemetry const ecu = m_ecu_telemetry.load();
+      if (!m_system_ready.load() || m_cruise.is_active() || !ecu.is_connected || ecu.speed.get() != 0) {
+        return handle_error("OTA refused: vehicle is not stationary");
+      }
+
+      m_cruise.disable();
       m_chunk_index = std::numeric_limits<std::size_t>::max();
 
       if (!m_ota_manager.start_update(size)) {
         return handle_error("Start OTA error");
       }
 
-      m_logger.log_info("Start OTA (Size: %d bytes)", size);
+      m_logger.log_info("Start OTA (Size: %lu bytes)", static_cast<unsigned long>(size));
       m_system_state.store(type::SystemState::Update);
+      m_ota_last_activity_us = static_cast<std::uint64_t>(esp_timer_get_time());
     } else {
       if (size != m_ota_manager.firmware_size()) {
         return handle_error("Firmware size changed during update");
@@ -439,6 +550,7 @@ class Controller {
     }
 
     m_chunk_index = index;
+    m_ota_last_activity_us = static_cast<std::uint64_t>(esp_timer_get_time());
     m_logger.log_info("Written chunk [%d/%d]", index + 1, total);
 
     if (index == total - 1) {
@@ -461,13 +573,33 @@ class Controller {
     m_mode_button.update();
     m_indicator.update();
 
+    bool const is_fault_latched = m_fault_latched.load();
+
     if (m_guard.is_active()) [[unlikely]] {
+      if (m_system_state.load() != type::SystemState::Off) {
+        m_logger.log_warn("Guard active. System shutdown");
+      }
+
       m_system_errors.update(type::ErrorMaskGuard, type::SystemError::GuardLocked);
       m_system_state.store(type::SystemState::Off);
-      m_logger.log_warn("Guard active. System shutdown");
+      m_cruise.disable();
+      m_indicator.turn_off();
+    } else {
+      m_system_errors.update(type::ErrorMaskGuard, type::SystemError::None);
+
+      if (!is_fault_latched && m_system_state.load() == type::SystemState::Off) {
+        m_system_state.store(type::SystemState::Normal);
+        m_logger.log_info("Guard released. System enabled");
+      }
     }
 
     type::SystemState const system_state = m_system_state.load();
+    type::ECUTelemetry const ecu = m_ecu_telemetry.load();
+
+    bool const config_writable = !is_fault_latched && !m_cruise.is_active() &&
+                                (system_state == type::SystemState::Off ||
+                                 (system_state == type::SystemState::Normal && ecu.is_connected && ecu.speed.get() == 0));
+    m_config_writable.store(config_writable);
 
     if (system_state == type::SystemState::Off) {
       m_system_ready.store(false);
@@ -478,14 +610,19 @@ class Controller {
       return;
     }
 
+    if (system_state == type::SystemState::Update) {
+      m_system_ready.store(false);
+      m_indicator.turn_off();
+      return;
+    }
+
     m_system_ready.store(true);
 
-    type::ECUTelemetry const ecu = m_ecu_telemetry.load();
     type::Control control = m_control.load();
     bool const is_brake_active = m_brake.is_active();
 
     bool const is_safety_active = check_safety_active(ecu, control, is_brake_active);
-    if (system_state == type::SystemState::Normal && m_mode_button.has_event()) {
+    if (m_mode_button.has_event()) {
       handle_mode_button(m_mode_button.get_pattern(), control, ecu.speed, ecu.rpm, is_safety_active);
     }
 
@@ -503,8 +640,14 @@ class Controller {
       return;
     }
 
+    if (!control.is_valid()) [[unlikely]] {
+      m_logger.log_error("Control data validation error");
+      return;
+    }
+
     if (!m_storage.save(control)) {
       m_logger.log_error("Control data save error");
+      return;
     }
 
     m_last_control = control;
@@ -512,8 +655,11 @@ class Controller {
   }
 
   auto process_critical_loop() noexcept -> void {
-    if (type::SystemState const system_state = m_system_state.load(); system_state != type::SystemState::Normal || !m_system_ready.load()) [[unlikely]] {
-      m_system_errors.update(type::ErrorMaskServo, m_servo.set_position(type::Position{0}));
+    type::SystemState const system_state = m_system_state.load();
+    if (system_state != type::SystemState::Normal || !m_system_ready.load() || m_fault_latched.load()) [[unlikely]] {
+      if (type::SystemError const error = m_servo.set_position(type::Position{0}); error != type::SystemError::None) {
+        m_system_errors.set(error);
+      }
       return;
     }
 
@@ -527,8 +673,9 @@ class Controller {
     bool const is_safety_active = check_safety_active(ecu, control, is_brake_active);
 
     type::Position throttle_position{0};
+    bool fault = accelerator_error != type::SystemError::None;
 
-    if (accelerator_error == type::SystemError::None) [[likely]] {
+    if (!fault) [[likely]] {
       throttle_position = m_cruise.generate_throttle_position(accelerator_telemetry.position, ecu.speed, is_safety_active, control);
     } else {
       m_cruise.disable();
@@ -539,6 +686,35 @@ class Controller {
     type::ServoTelemetry servo_telemetry;
     type::SystemError const telemetry_error = m_servo.get_telemetry(servo_telemetry);
     m_system_errors.update(type::ErrorMaskServo, position_error | telemetry_error);
+
+    if (position_error != type::SystemError::None || telemetry_error != type::SystemError::None) [[unlikely]] {
+      fault = true;
+      m_cruise.disable();
+    }
+
+    if (fault) [[unlikely]] {
+      bool const was_fault = m_fault_latched.load();
+      m_fault_latched.store(true);
+      m_system_state.store(type::SystemState::Off);
+
+      if (!was_fault) {
+        m_logger.log_error("Critical fault. System disabled");
+        if (accelerator_error != type::SystemError::None) {
+          m_system_errors.set(accelerator_error);
+        }
+        if (position_error != type::SystemError::None) {
+          m_system_errors.set(position_error);
+        }
+        if (telemetry_error != type::SystemError::None) {
+          m_system_errors.set(telemetry_error);
+        }
+      }
+
+      throttle_position = type::Position{0};
+      if (type::SystemError const error = m_servo.set_position(throttle_position); error != type::SystemError::None) {
+        m_system_errors.set(error);
+      }
+    }
 
     m_driver_telemetry.store(DriveTelemetry{
         .throttle_position = throttle_position,
@@ -594,6 +770,10 @@ class Controller {
     auto update_calibration = [this](auto& current, auto& last, auto& device, const char* name) {
       if (current == last) {
         return;
+      }
+
+      if (!current.is_valid()) [[unlikely]] {
+        return m_logger.log_error("%s calibration validation error", name);
       }
 
       if (!m_storage.save(current)) {

@@ -55,6 +55,10 @@ class ECUProtocol {
     static constexpr std::uint8_t wait_low_ms{70};
     static constexpr std::uint8_t wait_high_ms{130};
 
+    if (!m_driver_uart.deinit()) [[unlikely]] {
+      return false;
+    }
+
     if (!m_driver_gpio.init()) [[unlikely]] {
       return false;
     }

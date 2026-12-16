@@ -19,7 +19,7 @@
 #pragma once
 
 #include <NimBLECharacteristic.h>
-#include <cmath>
+#include <cstring>
 
 #include "common/atomic_container.hpp"
 #include "type/control.hpp"
@@ -28,9 +28,10 @@ namespace bluetooth::callback {
 
 class ControlCallback : public NimBLECharacteristicCallbacks {
   common::AtomicContainer<type::Control>& m_container;
+  common::AtomicContainer<bool>& m_config_writable;
 
  public:
-  constexpr explicit ControlCallback(common::AtomicContainer<type::Control>& control) : m_container(control) {}
+  constexpr explicit ControlCallback(common::AtomicContainer<type::Control>& control, common::AtomicContainer<bool>& config_writable) : m_container(control), m_config_writable(config_writable) {}
 
   ControlCallback(ControlCallback const&) noexcept = delete;
   auto operator=(ControlCallback const&) noexcept -> ControlCallback& = delete;
@@ -48,20 +49,22 @@ class ControlCallback : public NimBLECharacteristicCallbacks {
   }
 
   auto onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) -> void override {
-    if (characteristic->getLength() != sizeof(type::dto::ControlDTO)) [[unlikely]] {
+    if (!m_config_writable.load()) [[unlikely]] {
       return;
     }
 
-    auto const [cruise, servo_min, servo_max, accelerator_min, accelerator_max] = characteristic->getValue<type::dto::ControlDTO>();
-
-    if (cruise.rpm_min > cruise.rpm_max || cruise.speed_min > cruise.speed_max || servo_min >= servo_max || accelerator_min >= accelerator_max ||
-        servo_max > type::limit::pos_max || accelerator_max > type::limit::pos_max || cruise.rpm_max > type::limit::rpm_max ||
-        cruise.speed_max > type::limit::speed_max || cruise.limiter_up > type::limit::pos_max || cruise.limiter_down > type::limit::pos_max ||
-        !std::isfinite(cruise.p) || !std::isfinite(cruise.i) || !std::isfinite(cruise.d)) [[unlikely]] {
+    auto const value = characteristic->getValue();
+    if (value.size() != sizeof(type::dto::ControlDTO)) [[unlikely]] {
       return;
     }
+
+    type::dto::ControlDTO control_dto{};
+    std::memcpy(&control_dto, value.data(), sizeof(control_dto));
+
+    auto const [cruise, servo_min, servo_max, accelerator_min, accelerator_max] = control_dto;
 
     type::Control const control{
+        .version = type::Control::current_version,
         .cruise =
             type::Cruise{
                 .rpm = {.min = cruise.rpm_min, .max = cruise.rpm_max},
@@ -73,6 +76,10 @@ class ControlCallback : public NimBLECharacteristicCallbacks {
         .servo = {.min = servo_min, .max = servo_max},
         .accelerator = {.min = accelerator_min, .max = accelerator_max},
     };
+
+    if (!control.is_valid()) [[unlikely]] {
+      return;
+    }
 
     m_container.store(control);
   }

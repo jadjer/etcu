@@ -46,6 +46,7 @@ class ControllerCruise {
   common::AtomicContainer<bool> m_is_enable{false};
   common::AtomicContainer<bool> m_is_active{false};
   common::AtomicContainer<bool> m_need_reset{true};
+  common::AtomicContainer<bool> m_need_position_reset{true};
 
   common::AtomicContainer<float> m_error{0.0f};
   common::AtomicContainer<float> m_correction{0.0f};
@@ -82,7 +83,13 @@ class ControllerCruise {
 
     if (bool const is_reset_request = m_need_reset.load(); is_reset_request) {
       m_need_reset.store(false);
+      m_need_position_reset.store(false);
       m_target_speed.store(current_speed);
+      m_target_position.store(driver_position);
+      m_filtered_speed = current_speed.as<float>();
+      pid_reset_ctrl_block_f(m_pid_handle);
+    } else if (bool const is_position_reset = m_need_position_reset.load(); is_position_reset) {
+      m_need_position_reset.store(false);
       m_target_position.store(driver_position);
       m_filtered_speed = current_speed.as<float>();
       pid_reset_ctrl_block_f(m_pid_handle);
@@ -171,12 +178,14 @@ class ControllerCruise {
     m_is_enable.store(true);
     m_is_active.store(true);
     m_need_reset.store(true);
+    m_need_position_reset.store(true);
   }
 
   auto disable() noexcept -> void {
     m_is_enable.store(false);
     m_is_active.store(false);
     m_need_reset.store(true);
+    m_need_position_reset.store(true);
   }
 
   auto resume() noexcept -> bool {
@@ -184,6 +193,7 @@ class ControllerCruise {
       return false;
     }
 
+    m_need_position_reset.store(true);
     m_is_active.store(true);
     return true;
   }
@@ -193,6 +203,7 @@ class ControllerCruise {
       return false;
     }
 
+    m_need_position_reset.store(true);
     m_is_active.store(false);
     return true;
   }

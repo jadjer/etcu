@@ -94,6 +94,34 @@ struct Control {
   PositionRange servo{};
   PositionRange accelerator{};
 
+  static constexpr float max_pid_coefficient{1000.0f};
+
+  [[nodiscard]] constexpr auto is_valid() const noexcept -> bool {
+    if (servo.min.get() > Position::value_max || servo.max.get() > Position::value_max || !(servo.min < servo.max)) {
+      return false;
+    }
+
+    if (accelerator.min.get() > Position::value_max || accelerator.max.get() > Position::value_max || !(accelerator.min < accelerator.max)) {
+      return false;
+    }
+
+    if (cruise.rpm.min.get() > RPM::value_max || cruise.rpm.max.get() > RPM::value_max || !(cruise.rpm.min <= cruise.rpm.max)) {
+      return false;
+    }
+
+    if (cruise.speed.min.get() > Speed::value_max || cruise.speed.max.get() > Speed::value_max || !(cruise.speed.min <= cruise.speed.max)) {
+      return false;
+    }
+
+    if (cruise.limiter_up.get() > Position::value_max || cruise.limiter_down.get() > Position::value_max) {
+      return false;
+    }
+
+    auto const gain_is_valid = [](float const gain) { return gain >= -max_pid_coefficient && gain <= max_pid_coefficient; };
+
+    return gain_is_valid(cruise.pid.p) && gain_is_valid(cruise.pid.i) && gain_is_valid(cruise.pid.d);
+  }
+
   [[nodiscard]] constexpr auto to_dto() const noexcept -> dto::ControlDTO {
     return dto::ControlDTO{
         .cruise = cruise.to_dto(),

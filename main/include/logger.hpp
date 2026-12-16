@@ -30,7 +30,7 @@
 
 class Logger {
   static constexpr auto tag{constants::system::Name.data()};
-  static constexpr std::size_t max_line_size{128};
+  static constexpr std::size_t max_line_size{256};
 
  public:
   static auto init() noexcept -> void { esp_log_level_set(tag, ESP_LOG_INFO); }

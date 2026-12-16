@@ -22,9 +22,7 @@
 
 namespace common {
 
-static auto calculateValueDivide256(std::uint16_t const value) -> std::uint8_t {
-  return value * 5 / 256;
-}
+static auto calculateValueDivide256(std::uint16_t const value) -> float { return static_cast<float>(value) * 5.0f / 256.0f; }
 
 static auto calculateValueMinus40(std::uint8_t const value) -> std::int32_t {
   return static_cast<std::int32_t>(value) - 40;

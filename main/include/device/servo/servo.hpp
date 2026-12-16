@@ -84,6 +84,7 @@ class Servo {
   }
 
   auto set_calibration(type::ServoCalibrationData const& calibration_data) noexcept -> void { m_calibration_data.store(calibration_data); }
+  auto disable_power() noexcept -> void { m_protocol.disable_power(); }
 
   [[nodiscard]] auto set_position(type::Position const target_position) noexcept -> type::SystemError {
     static constexpr type::Position position_min{type::Position::value_min};
@@ -105,7 +106,7 @@ class Servo {
 
     ServoMessage response_message{};
 
-    if (!m_protocol.receive_message(response_message)) {
+    if (!m_protocol.receive_message(response_message) || response_message.servo_id != servo_id) {
       return type::SystemError::ServoReadFailed;
     }
 
@@ -126,7 +127,7 @@ class Servo {
 
     ServoMessage<payload_size> response{};
 
-    if (!m_protocol.receive_message(response)) {
+    if (!m_protocol.receive_message(response) || response.servo_id != servo_id) {
       return type::SystemError::ServoReadFailed;
     }
 

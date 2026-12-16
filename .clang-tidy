@@ -1,4 +1,12 @@
-Checks: *
+Checks: >
+  bugprone-*,
+  performance-*,
+  portability-*,
+  readability-identifier-naming,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-macro-parentheses
+WarningsAsErrors: ''
+HeaderFilterRegex: 'main/include/.*'
 
 CheckOptions:
   - key: readability-identifier-naming.ClassCase

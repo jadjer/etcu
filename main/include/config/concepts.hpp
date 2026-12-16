@@ -36,6 +36,7 @@ concept GPIO = requires(T const const_gpio, bool const level) {
 template <typename T>
 concept UART = requires(T uart, std::array<std::uint8_t, 1> buffer, std::uint16_t const timeout_ms) {
   { uart.init() } noexcept -> std::same_as<bool>;
+  { uart.deinit() } noexcept -> std::same_as<bool>;
   { uart.flush() } noexcept -> std::same_as<bool>;
   { uart.template read<1>(buffer, timeout_ms) } noexcept -> std::same_as<int>;
   { uart.template write<1>(buffer) } noexcept -> std::same_as<int>;

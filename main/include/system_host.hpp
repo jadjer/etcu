@@ -33,6 +33,7 @@ concept ControllerConcept = requires(T controller) {
   { controller.process_critical_loop() } noexcept -> std::same_as<void>;
   { controller.process_telemetry_loop() } noexcept -> std::same_as<void>;
   { controller.process_calibration_loop() } noexcept -> std::same_as<void>;
+  { controller.shutdown_safe() } noexcept -> std::same_as<void>;
 };
 
 template <class Controller>
@@ -41,8 +42,10 @@ class SystemHost {
   static constexpr std::uint8_t system_core{0};
   static constexpr std::uint8_t critical_core{1};
   static constexpr std::uint16_t critical_period_ms{10};
+  static constexpr std::uint16_t input_period_ms{10};
   static constexpr std::uint16_t system_period_ms{100};
   static constexpr std::uint16_t control_period_ms{1000};
+  static constexpr std::uint32_t task_stack_size{8192};
 
   Controller& m_controller;
 
@@ -102,7 +105,7 @@ class SystemHost {
 
     while (true) {
       host->m_controller.process_system_loop();
-      vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(system_period_ms));
+      vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(input_period_ms));
     }
   }
 
@@ -116,10 +119,13 @@ class SystemHost {
     }
   }
 
-  auto create_task(TaskFunction_t const function, char const* const name, UBaseType_t const priority, std::uint8_t const core) noexcept -> void {
-    if (xTaskCreatePinnedToCore(function, name, 4096, this, priority, nullptr, core) != pdPASS) [[unlikely]] {
+  auto create_task(TaskFunction_t const function, char const* const name, UBaseType_t const priority, std::uint8_t const core) noexcept -> bool {
+    if (xTaskCreatePinnedToCore(function, name, task_stack_size, this, priority, nullptr, core) != pdPASS) [[unlikely]] {
       ESP_LOGE("SystemHost", "Task %s create failed", name);
+      return false;
     }
+
+    return true;
   }
 
  public:
@@ -136,12 +142,18 @@ class SystemHost {
   ~SystemHost() noexcept = default;
 
   auto run() -> void {
-    create_task(&SystemHost::ecu_task_adapter, "ECUTask", 1, system_core);
-    create_task(&SystemHost::ota_task_adapter, "OTATask", 1, system_core);
-    create_task(&SystemHost::control_task_adapter, "ControlTask", 1, system_core);
-    create_task(&SystemHost::telemetry_task_adapter, "TelemetryTask", 1, system_core);
-    create_task(&SystemHost::calibration_task_adapter, "CalibrationTask", 1, system_core);
-    create_task(&SystemHost::system_task_adapter, "SystemTask", 5, system_core);
-    create_task(&SystemHost::critical_task_adapter, "CriticalTask", 10, critical_core);
+    bool is_ok = true;
+    is_ok = create_task(&SystemHost::ecu_task_adapter, "ECUTask", 1, system_core) && is_ok;
+    is_ok = create_task(&SystemHost::ota_task_adapter, "OTATask", 1, system_core) && is_ok;
+    is_ok = create_task(&SystemHost::control_task_adapter, "ControlTask", 1, system_core) && is_ok;
+    is_ok = create_task(&SystemHost::telemetry_task_adapter, "TelemetryTask", 1, system_core) && is_ok;
+    is_ok = create_task(&SystemHost::calibration_task_adapter, "CalibrationTask", 1, system_core) && is_ok;
+    is_ok = create_task(&SystemHost::system_task_adapter, "SystemTask", 5, system_core) && is_ok;
+    is_ok = create_task(&SystemHost::critical_task_adapter, "CriticalTask", 10, critical_core) && is_ok;
+
+    if (!is_ok) [[unlikely]] {
+      ESP_LOGE("SystemHost", "Failed to start tasks. Safe shutdown");
+      m_controller.shutdown_safe();
+    }
   }
 };
