@@ -19,8 +19,12 @@
 #pragma once
 
 #include <esp_log.h>
-#include <format>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdio>
 #include <string_view>
+#include <utility>
 
 #include "config/constants.hpp"
 
@@ -36,27 +40,28 @@ class Logger {
   static auto log_warn(std::string_view const message) noexcept -> void { ESP_LOGW(tag, "%.*s", static_cast<int>(message.size()), message.data()); }
 
   static auto log_error(std::string_view const message) noexcept -> void { ESP_LOGE(tag, "%.*s", static_cast<int>(message.size()), message.data()); }
+
   template <typename... Args>
   auto log_info(char const* const format, Args&&... args) noexcept -> void {
     std::array<char, max_line_size> buffer{};
-    std::snprintf(buffer.data(), buffer.size(), format, std::forward<Args>(args)...);
-    std::string_view const view{buffer.data(), buffer.size()};
-    log_info(view);
+    if (int const length = std::snprintf(buffer.data(), buffer.size(), format, std::forward<Args>(args)...); length > 0) {
+      log_info(std::string_view{buffer.data(), std::min(static_cast<std::size_t>(length), buffer.size() - 1)});
+    }
   }
 
   template <typename... Args>
   auto log_warn(char const* const format, Args&&... args) noexcept -> void {
     std::array<char, max_line_size> buffer{};
-    std::snprintf(buffer.data(), buffer.size(), format, std::forward<Args>(args)...);
-    std::string_view const view{buffer.data(), buffer.size()};
-    log_warn(view);
+    if (int const length = std::snprintf(buffer.data(), buffer.size(), format, std::forward<Args>(args)...); length > 0) {
+      log_warn(std::string_view{buffer.data(), std::min(static_cast<std::size_t>(length), buffer.size() - 1)});
+    }
   }
 
   template <typename... Args>
   auto log_error(char const* const format, Args&&... args) noexcept -> void {
     std::array<char, max_line_size> buffer{};
-    std::snprintf(buffer.data(), buffer.size(), format, std::forward<Args>(args)...);
-    std::string_view const view{buffer.data(), buffer.size()};
-    log_error(view);
+    if (int const length = std::snprintf(buffer.data(), buffer.size(), format, std::forward<Args>(args)...); length > 0) {
+      log_error(std::string_view{buffer.data(), std::min(static_cast<std::size_t>(length), buffer.size() - 1)});
+    }
   }
 };

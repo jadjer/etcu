@@ -23,6 +23,7 @@
 #include <freertos/FreeRTOS.h>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 
 namespace driver {
 

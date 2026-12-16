@@ -19,6 +19,8 @@
 #pragma once
 
 #include <algorithm>
+#include <concepts>
+#include <cstdint>
 
 namespace common {
 

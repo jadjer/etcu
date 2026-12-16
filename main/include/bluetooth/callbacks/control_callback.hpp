@@ -19,6 +19,7 @@
 #pragma once
 
 #include <NimBLECharacteristic.h>
+#include <cmath>
 
 #include "common/atomic_container.hpp"
 #include "type/control.hpp"
@@ -47,7 +48,18 @@ class ControlCallback : public NimBLECharacteristicCallbacks {
   }
 
   auto onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) -> void override {
+    if (characteristic->getLength() != sizeof(type::dto::ControlDTO)) [[unlikely]] {
+      return;
+    }
+
     auto const [cruise, servo_min, servo_max, accelerator_min, accelerator_max] = characteristic->getValue<type::dto::ControlDTO>();
+
+    if (cruise.rpm_min > cruise.rpm_max || cruise.speed_min > cruise.speed_max || servo_min >= servo_max || accelerator_min >= accelerator_max ||
+        servo_max > type::limit::pos_max || accelerator_max > type::limit::pos_max || cruise.rpm_max > type::limit::rpm_max ||
+        cruise.speed_max > type::limit::speed_max || cruise.limiter_up > type::limit::pos_max || cruise.limiter_down > type::limit::pos_max ||
+        !std::isfinite(cruise.p) || !std::isfinite(cruise.i) || !std::isfinite(cruise.d)) [[unlikely]] {
+      return;
+    }
 
     type::Control const control{
         .cruise =

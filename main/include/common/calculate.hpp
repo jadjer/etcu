@@ -18,14 +18,16 @@
 
 #pragma once
 
+#include <cstdint>
+
 namespace common {
 
 static auto calculateValueDivide256(std::uint16_t const value) -> std::uint8_t {
   return value * 5 / 256;
 }
 
-static auto calculateValueMinus40(std::uint8_t const value) -> std::uint8_t {
-  return value - 40;
+static auto calculateValueMinus40(std::uint8_t const value) -> std::int32_t {
+  return static_cast<std::int32_t>(value) - 40;
 }
 
 static auto calculateValueDivide16(std::uint16_t const value) -> std::uint8_t {
@@ -36,8 +38,8 @@ static auto calculateValueDivide10(std::uint8_t const value) -> float {
   return static_cast<float>(value) / 10;
 }
 
-static auto calculateValueMultiply10(std::uint16_t const value) -> std::uint16_t {
-  return value * 10;
+static auto calculateValueMultiply10(std::uint16_t const value) -> std::uint32_t {
+  return static_cast<std::uint32_t>(value) * 10U;
 }
 
 }  // namespace common

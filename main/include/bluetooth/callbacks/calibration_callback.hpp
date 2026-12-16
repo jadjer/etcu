@@ -50,7 +50,16 @@ class CalibrationCallback : public NimBLECharacteristicCallbacks {
   }
 
   auto onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) -> void override {
+    if (characteristic->getLength() != sizeof(type::dto::CalibrationDTO)) [[unlikely]] {
+      return;
+    }
+
     const auto [hall_a_min, hall_a_max, hall_b_min, hall_b_max, servo_min, servo_max] = characteristic->getValue<type::dto::CalibrationDTO>();
+
+    if (hall_a_min >= hall_a_max || hall_b_min >= hall_b_max || servo_min >= servo_max || hall_a_max > type::limit::acc_pos_max ||
+        hall_b_max > type::limit::acc_pos_max || servo_max > type::limit::servo_pos_max) [[unlikely]] {
+      return;
+    }
 
     type::Calibration const calibration{
         .servo =

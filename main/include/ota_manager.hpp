@@ -19,6 +19,10 @@
 #pragma once
 
 #include <esp_ota_ops.h>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
 
 class OTAManager {
   bool m_is_running{false};
@@ -38,7 +42,7 @@ class OTAManager {
   constexpr ~OTAManager() noexcept = default;
 
   [[nodiscard]] auto start_update(std::size_t const firmware_size) -> bool {
-    if (m_is_running) [[unlikely]] {
+    if (m_is_running || firmware_size == 0) [[unlikely]] {
       return false;
     }
 
@@ -50,6 +54,8 @@ class OTAManager {
     m_firmware_size = firmware_size;
 
     if (esp_ota_begin(m_update_partition, m_firmware_size, &m_update_handle) != ESP_OK) [[unlikely]] {
+      m_update_partition = nullptr;
+      m_firmware_size = 0;
       return false;
     }
 
@@ -73,7 +79,9 @@ class OTAManager {
       return false;
     }
 
-    if (esp_ota_write_with_offset(m_update_handle, data.data(), payload_size, offset_size) != ESP_OK) [[unlikely]] {
+    std::size_t const write_size = std::min(payload_size, m_firmware_size - offset_size);
+
+    if (esp_ota_write_with_offset(m_update_handle, data.data(), write_size, offset_size) != ESP_OK) [[unlikely]] {
       return false;
     }
 
@@ -86,13 +94,14 @@ class OTAManager {
     }
 
     if (esp_ota_end(m_update_handle) != ESP_OK) [[unlikely]] {
-      esp_ota_abort(m_update_handle);
+      m_update_handle = 0;
       m_is_running = false;
       return false;
     }
 
+    m_update_handle = 0;
+
     if (esp_ota_set_boot_partition(m_update_partition) != ESP_OK) [[unlikely]] {
-      esp_ota_abort(m_update_handle);
       m_is_running = false;
       return false;
     }
@@ -102,7 +111,20 @@ class OTAManager {
     return true;
   }
 
+  auto abort() noexcept -> void {
+    if (m_is_running) {
+      esp_ota_abort(m_update_handle);
+    }
+
+    m_is_running = false;
+    m_update_handle = 0;
+    m_update_partition = nullptr;
+    m_firmware_size = 0;
+  }
+
   [[noreturn]] static auto reboot() -> void { esp_restart(); }
 
   [[nodiscard]] auto is_active() const -> bool { return m_is_running; }
+
+  [[nodiscard]] auto firmware_size() const -> std::size_t { return m_firmware_size; }
 };

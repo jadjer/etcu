@@ -20,6 +20,7 @@
 
 #include <esp_adc/adc_oneshot.h>
 #include <array>
+#include <cstdint>
 
 namespace type::primitive {
 

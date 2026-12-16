@@ -84,6 +84,7 @@ class ControllerCruise {
       m_need_reset.store(false);
       m_target_speed.store(current_speed);
       m_target_position.store(driver_position);
+      m_filtered_speed = current_speed.as<float>();
       pid_reset_ctrl_block_f(m_pid_handle);
     }
 
@@ -123,7 +124,7 @@ class ControllerCruise {
   }
 
  public:
-  constexpr ControllerCruise() noexcept = default;
+  ControllerCruise() noexcept = default;
 
   ControllerCruise(ControllerCruise const&) noexcept = delete;
   auto operator=(ControllerCruise const&) noexcept -> ControllerCruise& = delete;
@@ -131,7 +132,7 @@ class ControllerCruise {
   ControllerCruise(ControllerCruise&&) noexcept = delete;
   auto operator=(ControllerCruise&&) noexcept -> ControllerCruise& = delete;
 
-  constexpr ~ControllerCruise() noexcept = default;
+  ~ControllerCruise() noexcept = default;
 
   auto init() noexcept -> bool {
     if (pid_new_control_block_f(&pid_config_init, &m_pid_handle) != ESP_OK) [[unlikely]] {

@@ -19,8 +19,12 @@
 #pragma once
 
 #include <array>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <numeric>
 
+#include "common/convert.hpp"
 #include "device/servo/register.hpp"
 
 namespace device {
@@ -71,11 +75,6 @@ struct ServoMessage {
 
     if (bytes[3] != length) [[unlikely]] {
       error = ServoMessageError::WRONG_LENGTH;
-      return;
-    }
-
-    if (bytes[4] != 0) [[unlikely]] {
-      error = ServoMessageError::STATUS_ERROR;
       return;
     }
 

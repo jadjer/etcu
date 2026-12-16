@@ -20,6 +20,9 @@
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <esp_log.h>
+#include <concepts>
+#include <cstdint>
 
 template <typename T>
 concept ControllerConcept = requires(T controller) {
@@ -99,7 +102,7 @@ class SystemHost {
 
     while (true) {
       host->m_controller.process_system_loop();
-      vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(critical_period_ms));
+      vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(system_period_ms));
     }
   }
 
@@ -113,8 +116,14 @@ class SystemHost {
     }
   }
 
+  auto create_task(TaskFunction_t const function, char const* const name, UBaseType_t const priority, std::uint8_t const core) noexcept -> void {
+    if (xTaskCreatePinnedToCore(function, name, 4096, this, priority, nullptr, core) != pdPASS) [[unlikely]] {
+      ESP_LOGE("SystemHost", "Task %s create failed", name);
+    }
+  }
+
  public:
-  constexpr explicit SystemHost(Controller& controller) noexcept : m_controller(controller) {}
+  explicit SystemHost(Controller& controller) noexcept : m_controller(controller) {}
 
   constexpr SystemHost() noexcept = delete;
 
@@ -124,17 +133,15 @@ class SystemHost {
   SystemHost(SystemHost&&) noexcept = delete;
   auto operator=(SystemHost&&) noexcept -> SystemHost& = delete;
 
-  constexpr ~SystemHost() noexcept = default;
+  ~SystemHost() noexcept = default;
 
   auto run() -> void {
-    xTaskCreatePinnedToCore(&SystemHost::ecu_task_adapter, "ECUTask", 4096, this, 0, nullptr, system_core);
-    xTaskCreatePinnedToCore(&SystemHost::ota_task_adapter, "OTATask", 4096, this, 0, nullptr, system_core);
-    xTaskCreatePinnedToCore(&SystemHost::control_task_adapter, "ControlTask", 4096, this, 0, nullptr, system_core);
-    xTaskCreatePinnedToCore(&SystemHost::telemetry_task_adapter, "TelemetryTask", 4096, this, 0, nullptr, system_core);
-    xTaskCreatePinnedToCore(&SystemHost::calibration_task_adapter, "CalibrationTask", 4096, this, 0, nullptr, system_core);
-
-    xTaskCreatePinnedToCore(&SystemHost::system_task_adapter, "SystemTask", 4096, this, 5, nullptr, system_core);
-
-    xTaskCreatePinnedToCore(&SystemHost::critical_task_adapter, "CriticalTask", 4096, this, 10, nullptr, critical_core);
+    create_task(&SystemHost::ecu_task_adapter, "ECUTask", 1, system_core);
+    create_task(&SystemHost::ota_task_adapter, "OTATask", 1, system_core);
+    create_task(&SystemHost::control_task_adapter, "ControlTask", 1, system_core);
+    create_task(&SystemHost::telemetry_task_adapter, "TelemetryTask", 1, system_core);
+    create_task(&SystemHost::calibration_task_adapter, "CalibrationTask", 1, system_core);
+    create_task(&SystemHost::system_task_adapter, "SystemTask", 5, system_core);
+    create_task(&SystemHost::critical_task_adapter, "CriticalTask", 10, critical_core);
   }
 };

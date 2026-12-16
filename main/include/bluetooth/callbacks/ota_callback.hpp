@@ -42,6 +42,10 @@ class OTACallback : public NimBLECharacteristicCallbacks {
   ~OTACallback() noexcept override = default;
 
   auto onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) -> void override {
+    if (characteristic->getLength() != sizeof(type::dto::OTAChunkDTO<constants::bluetooth::OTAPayloadSize>)) [[unlikely]] {
+      return;
+    }
+
     auto const [firmware_size, total, index, data] = characteristic->getValue<type::dto::OTAChunkDTO<constants::bluetooth::OTAPayloadSize>>();
 
     auto const chunk = type::OTAChunk{

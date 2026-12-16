@@ -18,6 +18,13 @@
 
 #pragma once
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+
+#include "config/concepts.hpp"
+
 namespace device {
 
 template <class Driver, class PowerEnable>
@@ -72,11 +79,11 @@ class ServoProtocol {
   template <std::size_t PayloadSize>
   auto receive_message(ServoMessage<PayloadSize>& message) noexcept -> bool {
     static constexpr std::size_t package_size = ServoMessage<PayloadSize>::total_size;
-    static constexpr std::uint16_t read_timeout_ms{10};
+    static constexpr std::uint16_t read_timeout_ms{4};
 
     std::array<std::uint8_t, package_size> response_bytes{};
 
-    if (!m_driver_uart.read(response_bytes, read_timeout_ms)) [[unlikely]] {
+    if (std::cmp_less(m_driver_uart.read(response_bytes, read_timeout_ms), package_size)) [[unlikely]] {
       m_driver_uart.flush();
       return false;
     }

@@ -22,6 +22,7 @@
 #include <esp_adc/adc_cali_scheme.h>
 #include <esp_adc/adc_oneshot.h>
 #include <array>
+#include <cstdint>
 #include <cmath>
 #include <type_traits>
 

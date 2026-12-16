@@ -19,6 +19,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 
 #include "type/error.hpp"
 #include "type/primitive.hpp"
@@ -130,5 +131,15 @@ struct SystemTelemetryDTO {
   SystemError system_errors{SystemError::None};     // 4
 
 } __attribute__((packed));
+
+static_assert(sizeof(CruiseDTO) == 22);
+static_assert(sizeof(ControlDTO) == 30);
+static_assert(sizeof(CalibrationDTO) == 12);
+static_assert(sizeof(SystemInfoDTO) == 48);
+static_assert(sizeof(ECUTelemetryDTO) == 15);
+static_assert(sizeof(ServoTelemetryDTO) == 12);
+static_assert(sizeof(CruiseTelemetryDTO) == 16);
+static_assert(sizeof(AcceleratorTelemetryDTO) == 6);
+static_assert(sizeof(SystemTelemetryDTO) == 58);
 
 }  // namespace type::dto

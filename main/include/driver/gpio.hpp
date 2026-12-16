@@ -19,6 +19,7 @@
 #pragma once
 
 #include <driver/gpio.h>
+#include <cstdint>
 
 namespace driver {
 

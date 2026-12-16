@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <cstdint>
+
 namespace type {
 
 enum class SystemState : std::uint8_t {

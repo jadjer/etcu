@@ -12,7 +12,7 @@ idf_build_set_property(MINIMAL_BUILD ON)
 
 project(
         ETCU
-        DESCRIPTION "Electronic throttle control unit for Honda Varadero based on esp32s3"
+        DESCRIPTION "Electronic throttle control unit based on esp32s3"
         HOMEPAGE_URL https://github.com/jadjer/etcu
         VERSION 1.2.24
         LANGUAGES CXX

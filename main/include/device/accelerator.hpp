@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <cstdlib>
+
 #include "common/atomic_container.hpp"
 #include "common/range.hpp"
 #include "config/concepts.hpp"
@@ -38,7 +40,7 @@ class Accelerator {
   common::AtomicContainer<type::AcceleratorCalibrationData> m_calibration_data{};
 
  public:
-  constexpr explicit Accelerator(Driver& driver_adc) noexcept : m_driver_adc(driver_adc) {}
+  explicit Accelerator(Driver& driver_adc) noexcept : m_driver_adc(driver_adc) {}
 
   constexpr Accelerator() noexcept = delete;
 
@@ -48,7 +50,7 @@ class Accelerator {
   Accelerator(Accelerator&&) noexcept = delete;
   auto operator=(Accelerator&&) noexcept -> Accelerator& = delete;
 
-  constexpr ~Accelerator() noexcept = default;
+  ~Accelerator() noexcept = default;
 
   [[nodiscard]] auto init() noexcept -> type::SystemError {
     if (!m_driver_adc.init()) [[unlikely]] {
@@ -99,6 +101,7 @@ class Accelerator {
     telemetry.position = pos_a;
 
     if (type::Position const raw_diff{std::abs(pos_a.value - pos_b.value)}; raw_diff > threshold) [[unlikely]] {
+      telemetry.position = value_min;
       return type::SystemError::AcceleratorMismatch;
     }
 

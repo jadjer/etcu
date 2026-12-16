@@ -19,7 +19,12 @@
 #pragma once
 
 #include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <span>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include "common/calculate.hpp"
 #include "common/convert.hpp"
@@ -42,8 +47,8 @@ struct EngineData {
   bool is_running{false};
   EngineState state{EngineState::NEUTRAL};
   std::uint8_t speed{0};
-  std::uint8_t ect_temp{0};
-  std::uint8_t iat_temp{0};
+  std::int32_t ect_temp{0};
+  std::int32_t iat_temp{0};
   std::uint8_t ect_voltage{0};
   std::uint8_t iat_voltage{0};
   std::uint8_t tps_percent{0};
@@ -228,8 +233,8 @@ class ECU {
     telemetry.map = type::Pressure{m_engine_data.map_pressure};
     telemetry.tps = type::Position{static_cast<std::int32_t>(std::roundf(m_engine_data.tps_percent))};
     telemetry.battery = type::Voltage{m_engine_data.battery_voltage};
-    telemetry.air = type::Temperature{static_cast<std::int32_t>(m_engine_data.iat_temp)};
-    telemetry.coolant = type::Temperature{static_cast<std::int32_t>(m_engine_data.ect_temp)};
+    telemetry.air = type::Temperature{m_engine_data.iat_temp};
+    telemetry.coolant = type::Temperature{m_engine_data.ect_temp};
 
     return true;
   }

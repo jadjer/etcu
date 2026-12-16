@@ -47,6 +47,36 @@ class SystemErrors {
     }
   }
 
+  auto set(type::SystemError const active_errors) noexcept -> void {
+    if (active_errors == type::SystemError::None) {
+      return;
+    }
+
+    type::SystemError current = m_errors_mask.load(std::memory_order_relaxed);
+
+    while (true) {
+      if (type::SystemError const next = current | active_errors;
+          m_errors_mask.compare_exchange_weak(current, next, std::memory_order_release, std::memory_order_relaxed)) {
+        break;
+      }
+    }
+  }
+
+  auto clear(type::SystemError const active_errors) noexcept -> void {
+    if (active_errors == type::SystemError::None) {
+      return;
+    }
+
+    type::SystemError current = m_errors_mask.load(std::memory_order_relaxed);
+
+    while (true) {
+      if (type::SystemError const next = current & ~active_errors;
+          m_errors_mask.compare_exchange_weak(current, next, std::memory_order_release, std::memory_order_relaxed)) {
+        break;
+      }
+    }
+  }
+
   auto reset() noexcept -> void { m_errors_mask.store(type::SystemError::None, std::memory_order_relaxed); }
 
   [[nodiscard]] auto has(type::SystemError const err_or_group) const noexcept -> bool {

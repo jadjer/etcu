@@ -18,6 +18,11 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <type_traits>
+
 #include "bluetooth/ble_manager.hpp"
 #include "common/atomic_container.hpp"
 #include "controller_cruise.hpp"
@@ -110,6 +115,7 @@ class Controller {
   common::AtomicContainer<DriveTelemetry> m_driver_telemetry{};
   common::AtomicContainer<type::Calibration> m_calibration{};
   common::AtomicContainer<type::SystemState> m_system_state{type::SystemState::Normal};
+  common::AtomicContainer<bool> m_system_ready{false};
   common::AtomicContainer<type::ECUTelemetry> m_ecu_telemetry{};
   common::AtomicContainer<type::OTAChunk<constants::bluetooth::OTAPayloadSize>> m_ota_chunk{};
 
@@ -124,6 +130,16 @@ class Controller {
   type::Calibration m_last_calibration{};
   bluetooth::BLEManager m_ble_manager{m_control, m_calibration, m_ota_chunk};
 
+  auto report_bluetooth(type::SystemError const error) noexcept -> void {
+    static constexpr type::SystemError transient_errors = type::SystemError::BluetoothConnFailed | type::SystemError::BluetoothSendFailed;
+
+    if (error == type::SystemError::None) {
+      m_system_errors.clear(transient_errors);
+    } else {
+      m_system_errors.set(error);
+    }
+  }
+
   [[nodiscard]] auto validate_cruise_activation(type::Control const& control,
                                                 type::RPM const& current_rpm,
                                                 type::Speed const& current_speed,
@@ -132,17 +148,17 @@ class Controller {
                                                 const char* context) noexcept -> bool {
     if (is_safety_active) {
       m_logger.log_info("Cruise %s error: safety active", context);
-      m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_warning(type::Warning::SAFETY_ENABLE));
+      report_bluetooth(m_ble_manager.send_warning(type::Warning::SAFETY_ENABLE));
       return false;
     }
 
     if (!control.cruise.rpm.contains(current_rpm)) {
       m_logger.log_info("Cruise %s error: RPM out of range", context);
       if (current_rpm < control.cruise.rpm.min) {
-        m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_warning(type::Warning::RPM_LOW_FOR_CRUISE));
+        report_bluetooth(m_ble_manager.send_warning(type::Warning::RPM_LOW_FOR_CRUISE));
       }
       if (current_rpm > control.cruise.rpm.max) {
-        m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_warning(type::Warning::RPM_FAST_FOR_CRUISE));
+        report_bluetooth(m_ble_manager.send_warning(type::Warning::RPM_FAST_FOR_CRUISE));
       }
       return false;
     }
@@ -150,10 +166,10 @@ class Controller {
     if (!control.cruise.speed.contains(current_speed)) {
       m_logger.log_info("Cruise %s error: Current Speed (%d km/h) out of range", context, current_speed.get());
       if (current_speed < control.cruise.speed.min) {
-        m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_warning(type::Warning::SPEED_LOW_FOR_CRUISE));
+        report_bluetooth(m_ble_manager.send_warning(type::Warning::SPEED_LOW_FOR_CRUISE));
       }
       if (current_speed > control.cruise.speed.max) {
-        m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_warning(type::Warning::SPEED_FAST_FOR_CRUISE));
+        report_bluetooth(m_ble_manager.send_warning(type::Warning::SPEED_FAST_FOR_CRUISE));
       }
       return false;
     }
@@ -161,10 +177,10 @@ class Controller {
     if (!control.cruise.speed.contains(target_speed)) {
       m_logger.log_info("Cruise %s error: Target Speed (%d km/h) out of range", context, target_speed.get());
       if (target_speed < control.cruise.speed.min) {
-        m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_warning(type::Warning::SPEED_LOW_FOR_CRUISE));
+        report_bluetooth(m_ble_manager.send_warning(type::Warning::SPEED_LOW_FOR_CRUISE));
       }
       if (target_speed > control.cruise.speed.max) {
-        m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_warning(type::Warning::SPEED_FAST_FOR_CRUISE));
+        report_bluetooth(m_ble_manager.send_warning(type::Warning::SPEED_FAST_FOR_CRUISE));
       }
       return false;
     }
@@ -182,7 +198,7 @@ class Controller {
       m_control.store(control);
       m_indicator.blink_times(1);
       m_logger.log_info("Set servo max as %d", max_position);
-      m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_control(control));
+      report_bluetooth(m_ble_manager.send_control(control));
     };
 
     bool const is_cruise_enabled = m_cruise.is_enable();
@@ -193,7 +209,7 @@ class Controller {
         if (!is_cruise_enabled) {
           m_logger.log_info("Cruise not enabled");
           m_indicator.blink_times(2);
-          m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_warning(type::Warning::  CRUISE_NOT_SET));
+          report_bluetooth(m_ble_manager.send_warning(type::Warning::CRUISE_NOT_SET));
           return;
         }
 
@@ -219,7 +235,7 @@ class Controller {
         if (!is_cruise_enabled) {
           m_logger.log_info("Cruise not enabled");
           m_indicator.blink_times(2);
-          m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_warning(type::Warning::  CRUISE_NOT_SET));
+          report_bluetooth(m_ble_manager.send_warning(type::Warning::CRUISE_NOT_SET));
           return;
         }
 
@@ -260,14 +276,15 @@ class Controller {
     }
   }
 
-  [[nodiscard]] static auto check_safety_active(type::ECUTelemetry const& ecu, type::Control const& control, bool const is_brake_active) noexcept -> bool {
+  [[nodiscard]] auto check_safety_active(type::ECUTelemetry const& ecu, type::Control const& control, bool const is_brake_active) const noexcept -> bool {
     auto const& cruise = control.cruise;
 
-    return !cruise.rpm.contains(ecu.rpm) || !cruise.speed.contains(ecu.speed) || ecu.is_neutral || is_brake_active;
+    return !cruise.rpm.contains(ecu.rpm) || !cruise.speed.contains(ecu.speed) || ecu.is_neutral || is_brake_active ||
+           m_system_errors.has(type::ErrorMaskAccelerator) || m_system_errors.has(type::ErrorMaskServo);
   }
 
  public:
-  constexpr explicit Controller(Accelerator& accelerator,
+  explicit Controller(Accelerator& accelerator,
                                 Servo& servo,
                                 ECU& ecu,
                                 ModeButton& mode_button,
@@ -284,7 +301,7 @@ class Controller {
   Controller(Controller&&) noexcept = delete;
   auto operator=(Controller&&) noexcept -> Controller& = delete;
 
-  constexpr ~Controller() noexcept = default;
+  ~Controller() noexcept = default;
 
   auto init() noexcept -> bool {
     Logger::init();
@@ -301,14 +318,14 @@ class Controller {
       return false;
     }
 
-    m_system_errors.update(type::ErrorMaskECU, m_ecu.init());
-    m_system_errors.update(type::ErrorMaskServo, m_servo.init());
-    m_system_errors.update(type::ErrorMaskPeripheral, m_brake.init());
-    m_system_errors.update(type::ErrorMaskGuard, m_guard.init());
-    m_system_errors.update(type::ErrorMaskPeripheral, m_mode_button.init());
-    m_system_errors.update(type::ErrorMaskAccelerator, m_accelerator.init());
-    m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.init());
-    m_system_errors.update(type::ErrorMaskIndicator, m_indicator.init());
+    m_system_errors.set(m_ecu.init());
+    m_system_errors.set(m_servo.init());
+    m_system_errors.set(m_brake.init());
+    m_system_errors.set(m_guard.init());
+    m_system_errors.set(m_mode_button.init());
+    m_system_errors.set(m_accelerator.init());
+    m_system_errors.set(m_ble_manager.init());
+    m_system_errors.set(m_indicator.init());
 
     if (m_system_errors.has(type::ErrorMaskServo)) {
       return m_logger.log_error("Servo init fault"), false;
@@ -331,11 +348,16 @@ class Controller {
     }
 
     auto load_or_factory = [this](auto& out_calib, auto const& factory_calib, auto& device, const char* name) {
+      using CalibrationType = std::remove_cvref_t<decltype(out_calib)>;
       auto temp = factory_calib;
 
       if (!m_storage.load(temp)) {
         m_logger.log_warn("%s factory calibration loading...", name);
-        m_storage.save(factory_calib);
+        temp = factory_calib;
+        temp.version = CalibrationType::current_version;
+        if (!m_storage.save(temp)) {
+          m_logger.log_error("%s calibration save error", name);
+        }
       }
 
       device.set_calibration(temp);
@@ -369,25 +391,47 @@ class Controller {
       return;
     }
 
-    if (state != type::SystemState::Normal && state != type::SystemState::Update) {
-      m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_ota_status(type::OTAStatus::Error));
-      m_logger.log_error("System not ready for update. Abort update");
-      return;
-    }
-
     auto handle_error = [this](const char* msg) {
       m_logger.log_error(msg);
-      m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_ota_status(type::OTAStatus::Error));
+      m_ota_manager.abort();
+      report_bluetooth(m_ble_manager.send_ota_status(type::OTAStatus::Error));
       m_system_state.store(type::SystemState::Normal);
+      m_chunk_index = std::numeric_limits<std::size_t>::max();
+      m_ota_chunk.store(type::OTAChunk<constants::bluetooth::OTAPayloadSize>{});
     };
 
+    if (state != type::SystemState::Normal && state != type::SystemState::Update) {
+      return handle_error("System not ready for update. Abort update");
+    }
+
+    std::size_t const expected_total = (static_cast<std::size_t>(size) + constants::bluetooth::OTAPayloadSize - 1) / constants::bluetooth::OTAPayloadSize;
+
+    if (total == 0 || total != expected_total || index >= total) {
+      return handle_error("Invalid OTA chunk metadata");
+    }
+
     if (!m_ota_manager.is_active()) {
+      if (index != 0) {
+        return handle_error("OTA sequence error");
+      }
+
+      m_chunk_index = std::numeric_limits<std::size_t>::max();
+
       if (!m_ota_manager.start_update(size)) {
         return handle_error("Start OTA error");
       }
 
       m_logger.log_info("Start OTA (Size: %d bytes)", size);
       m_system_state.store(type::SystemState::Update);
+    } else {
+      if (size != m_ota_manager.firmware_size()) {
+        return handle_error("Firmware size changed during update");
+      }
+
+      std::size_t const expected_index = (m_chunk_index == std::numeric_limits<std::size_t>::max()) ? 0 : m_chunk_index + 1;
+      if (index != expected_index) {
+        return handle_error("OTA sequence error");
+      }
     }
 
     if (!m_ota_manager.write_chunk(index, data)) {
@@ -403,14 +447,14 @@ class Controller {
       }
 
       m_logger.log_info("OTA written. Rebooting...");
-      m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_ota_status(type::OTAStatus::Completed));
+      report_bluetooth(m_ble_manager.send_ota_status(type::OTAStatus::Completed));
 
       OTAManager::reboot();
 
       return;
     }
 
-    m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_ota_status(type::OTAStatus::ReadyForNext));
+    report_bluetooth(m_ble_manager.send_ota_status(type::OTAStatus::ReadyForNext));
   }
 
   auto process_system_loop() noexcept -> void {
@@ -426,12 +470,15 @@ class Controller {
     type::SystemState const system_state = m_system_state.load();
 
     if (system_state == type::SystemState::Off) {
+      m_system_ready.store(false);
       if (m_cruise.is_active()) {
         m_cruise.disable();
         m_indicator.turn_off();
       }
       return;
     }
+
+    m_system_ready.store(true);
 
     type::ECUTelemetry const ecu = m_ecu_telemetry.load();
     type::Control control = m_control.load();
@@ -465,24 +512,33 @@ class Controller {
   }
 
   auto process_critical_loop() noexcept -> void {
-    if (type::SystemState const system_state = m_system_state.load(); system_state != type::SystemState::Normal) [[unlikely]] {
+    if (type::SystemState const system_state = m_system_state.load(); system_state != type::SystemState::Normal || !m_system_ready.load()) [[unlikely]] {
       m_system_errors.update(type::ErrorMaskServo, m_servo.set_position(type::Position{0}));
       return;
     }
 
     type::AcceleratorTelemetry accelerator_telemetry;
-    m_system_errors.update(type::ErrorMaskAccelerator, m_accelerator.get_telemetry(accelerator_telemetry));
+    type::SystemError const accelerator_error = m_accelerator.get_telemetry(accelerator_telemetry);
+    m_system_errors.update(type::ErrorMaskAccelerator, accelerator_error);
 
     type::Control const control = m_control.load();
     type::ECUTelemetry const ecu = m_ecu_telemetry.load();
     bool const is_brake_active = m_brake.is_active();
     bool const is_safety_active = check_safety_active(ecu, control, is_brake_active);
 
-    type::Position const throttle_position = m_cruise.generate_throttle_position(accelerator_telemetry.position, ecu.speed, is_safety_active, control);
-    m_system_errors.update(type::ErrorMaskServo, m_servo.set_position(throttle_position));
+    type::Position throttle_position{0};
+
+    if (accelerator_error == type::SystemError::None) [[likely]] {
+      throttle_position = m_cruise.generate_throttle_position(accelerator_telemetry.position, ecu.speed, is_safety_active, control);
+    } else {
+      m_cruise.disable();
+    }
+
+    type::SystemError const position_error = m_servo.set_position(throttle_position);
 
     type::ServoTelemetry servo_telemetry;
-    m_system_errors.update(type::ErrorMaskServo, m_servo.get_telemetry(servo_telemetry));
+    type::SystemError const telemetry_error = m_servo.get_telemetry(servo_telemetry);
+    m_system_errors.update(type::ErrorMaskServo, position_error | telemetry_error);
 
     m_driver_telemetry.store(DriveTelemetry{
         .throttle_position = throttle_position,
@@ -525,7 +581,7 @@ class Controller {
         .system_errors = m_system_errors.get_error_mask(),
     };
 
-    m_system_errors.update(type::ErrorMaskBluetooth, m_ble_manager.send_telemetry(system_telemetry));
+    report_bluetooth(m_ble_manager.send_telemetry(system_telemetry));
   }
 
   auto process_calibration_loop() noexcept -> void {

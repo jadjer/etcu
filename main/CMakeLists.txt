@@ -8,7 +8,12 @@ set(SOURCES "app_main.cpp")
 
 set(REQUIRES
         "esp_adc"
+        "esp_driver_gpio"
         "esp_driver_uart"
+        "esp_timer"
+        "esp_system"
+        "log"
+        "nvs_flash"
         "app_update"
 )
 

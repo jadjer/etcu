@@ -18,6 +18,10 @@
 
 #pragma once
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
 namespace type {
 
 template <std::size_t PayloadSize>

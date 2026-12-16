@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <cstdint>
+
 #include "type/dto.hpp"
 #include "type/type.hpp"
 

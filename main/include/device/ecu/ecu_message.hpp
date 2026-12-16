@@ -19,7 +19,12 @@
 #pragma once
 
 #include <array>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <numeric>
+
+#include "common/convert.hpp"
 
 namespace device {
 

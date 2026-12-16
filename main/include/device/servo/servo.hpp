@@ -63,7 +63,7 @@ class Servo {
   }
 
  public:
-  constexpr explicit Servo(Driver& driver_uart, PowerEnable& driver_power) noexcept : m_protocol(driver_uart, driver_power) {}
+  explicit Servo(Driver& driver_uart, PowerEnable& driver_power) noexcept : m_protocol(driver_uart, driver_power) {}
 
   constexpr Servo() noexcept = delete;
 
@@ -73,7 +73,7 @@ class Servo {
   Servo(Servo&&) noexcept = delete;
   auto operator=(Servo&&) noexcept -> Servo& = delete;
 
-  constexpr ~Servo() noexcept = default;
+  ~Servo() noexcept = default;
 
   [[nodiscard]] auto init() noexcept -> type::SystemError {
     if (!m_protocol.init()) [[unlikely]] {

@@ -18,6 +18,9 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+
 #include "config/concepts.hpp"
 #include "type/error.hpp"
 

@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <cstdint>
+
 namespace type {
 
 static constexpr std::uint32_t ErrorShiftECU{0};

@@ -18,8 +18,9 @@
 
 #pragma once
 
-#include <atomic>
+#include <freertos/FreeRTOS.h>
 #include <concepts>
+#include <type_traits>
 
 namespace common {
 
@@ -30,32 +31,19 @@ class AtomicContainer {
   using CallbackType = auto (*)(void* context, T const& data) noexcept -> void;
 
  private:
-  T m_buffer_a{};
-  T m_buffer_b{};
-
-  std::atomic<T*> m_active_ptr{&m_buffer_a};
+  T m_data{};
+  mutable portMUX_TYPE m_lock = portMUX_INITIALIZER_UNLOCKED;
 
   CallbackType m_on_store_callback{nullptr};
   void* m_callback_context{nullptr};
 
  public:
-  // Конструктор по умолчанию (без колбэка — для телеметрии и простых данных)
-  constexpr AtomicContainer() noexcept = default;
+  AtomicContainer() noexcept = default;
 
-  // Конструктор с инициализацией начальных данных (без сохранения)
-  constexpr explicit AtomicContainer(T const& initial_data) noexcept {
-    m_buffer_a = initial_data;
-    m_buffer_b = initial_data;
-    m_active_ptr.store(&m_buffer_a, std::memory_order_release);
-  }
+  explicit AtomicContainer(T const& initial_data) noexcept : m_data(initial_data) {}
 
-  // Конструктор со встроенной регистрацией статического колбэка и контекста
-  constexpr explicit AtomicContainer(T const& initial_data, CallbackType const callback, void* const context) noexcept
-      : m_on_store_callback(callback), m_callback_context(context) {
-    m_buffer_a = initial_data;
-    m_buffer_b = initial_data;
-    m_active_ptr.store(&m_buffer_a, std::memory_order_release);
-  }
+  explicit AtomicContainer(T const& initial_data, CallbackType const callback, void* const context) noexcept
+      : m_data(initial_data), m_on_store_callback(callback), m_callback_context(context) {}
 
   AtomicContainer(AtomicContainer const&) = delete;
   auto operator=(AtomicContainer const&) -> AtomicContainer& = delete;
@@ -66,19 +54,17 @@ class AtomicContainer {
   ~AtomicContainer() = default;
 
   [[nodiscard]] auto load() const noexcept -> T {
-    T* const active = m_active_ptr.load(std::memory_order_acquire);
-    return *active;
+    portENTER_CRITICAL(&m_lock);
+    T data = m_data;
+    portEXIT_CRITICAL(&m_lock);
+    return data;
   }
 
   auto store(T const& data) noexcept -> void {
-    T* const active = m_active_ptr.load(std::memory_order_acquire);
-    T* const shadow = (active == &m_buffer_a) ? &m_buffer_b : &m_buffer_a;
+    portENTER_CRITICAL(&m_lock);
+    m_data = data;
+    portEXIT_CRITICAL(&m_lock);
 
-    *shadow = data;
-
-    m_active_ptr.store(shadow, std::memory_order_release);
-
-    // Безопасный вызов: предотвращает панику ядра Xtensa/ARM, если колбэк не задан
     if (m_on_store_callback != nullptr) [[likely]] {
       m_on_store_callback(m_callback_context, data);
     }

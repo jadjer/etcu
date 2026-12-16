@@ -21,6 +21,11 @@
 #include <nvs.h>
 #include <nvs_flash.h>
 #include <nvs_handle.hpp>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+#include <type_traits>
 
 #include "config/constants.hpp"
 
@@ -34,6 +39,7 @@ concept HasStructVersionConcept = std::is_trivially_copyable_v<T> && requires(T 
 
 class Storage {
   nvs_handle_t m_handle{0};
+  bool m_is_open{false};
 
  public:
   constexpr Storage() noexcept = default;
@@ -44,7 +50,11 @@ class Storage {
   Storage(Storage&&) noexcept = delete;
   auto operator=(Storage&&) noexcept -> Storage& = delete;
 
-  constexpr ~Storage() noexcept = default;
+  ~Storage() noexcept {
+    if (m_is_open) {
+      nvs_close(m_handle);
+    }
+  }
 
   auto init() noexcept -> bool {
     esp_err_t error = nvs_flash_init();
@@ -63,6 +73,8 @@ class Storage {
     if (nvs_open(constants::system::Name.data(), NVS_READWRITE, &m_handle) != ESP_OK) {
       return false;
     }
+
+    m_is_open = true;
 
     return true;
   }

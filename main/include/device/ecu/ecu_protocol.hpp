@@ -19,6 +19,11 @@
 #pragma once
 
 #include <utility>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include "config/concepts.hpp"
 

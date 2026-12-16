@@ -19,6 +19,9 @@
 #pragma once
 
 #include <sdkconfig.h>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
 
 #include "driver/adc.hpp"
 #include "type/type.hpp"

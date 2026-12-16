@@ -33,3 +33,9 @@
 
 /*build*/
 /.pio/
+
+# IDE and ESP-IDF generated files
+.idea/
+sdkconfig
+sdkconfig.old
+managed_components/
