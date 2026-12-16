@@ -93,6 +93,12 @@ struct AcceleratorTelemetry {
   }
 };
 
+struct DriveTelemetry {
+  Position throttle_position{};
+  ServoTelemetry servo_telemetry{};
+  AcceleratorTelemetry accelerator_telemetry{};
+};
+
 struct CruiseTelemetry {
   bool is_enabled{false};
   bool is_activated{false};

@@ -29,6 +29,15 @@ class OTAManager {
   esp_ota_handle_t m_update_handle{0};
   esp_partition_t const* m_update_partition{nullptr};
   std::size_t m_firmware_size{0};
+  std::size_t m_written_size{0};
+
+  auto reset_state() noexcept -> void {
+    m_is_running = false;
+    m_update_handle = 0;
+    m_update_partition = nullptr;
+    m_firmware_size = 0;
+    m_written_size = 0;
+  }
 
  public:
   constexpr OTAManager() noexcept = default;
@@ -47,7 +56,8 @@ class OTAManager {
     }
 
     m_update_partition = esp_ota_get_next_update_partition(nullptr);
-    if (m_update_partition == nullptr) [[unlikely]] {
+    if (m_update_partition == nullptr || firmware_size > m_update_partition->size) [[unlikely]] {
+      m_update_partition = nullptr;
       return false;
     }
 
@@ -59,6 +69,7 @@ class OTAManager {
       return false;
     }
 
+    m_written_size = 0;
     m_is_running = true;
 
     return true;
@@ -75,15 +86,17 @@ class OTAManager {
 
     std::size_t const offset_size = chunk_index * payload_size;
 
-    if (offset_size >= m_firmware_size) [[unlikely]] {
+    if (offset_size >= m_firmware_size || offset_size != m_written_size) [[unlikely]] {
       return false;
     }
 
     std::size_t const write_size = std::min(payload_size, m_firmware_size - offset_size);
 
-    if (esp_ota_write_with_offset(m_update_handle, data.data(), write_size, offset_size) != ESP_OK) [[unlikely]] {
+    if (esp_ota_write(m_update_handle, data.data(), write_size) != ESP_OK) [[unlikely]] {
       return false;
     }
+
+    m_written_size += write_size;
 
     return true;
   }
@@ -93,20 +106,25 @@ class OTAManager {
       return false;
     }
 
+    if (m_written_size != m_firmware_size) [[unlikely]] {
+      esp_ota_abort(m_update_handle);
+      reset_state();
+      return false;
+    }
+
     if (esp_ota_end(m_update_handle) != ESP_OK) [[unlikely]] {
-      m_update_handle = 0;
-      m_is_running = false;
+      reset_state();
       return false;
     }
 
     m_update_handle = 0;
 
     if (esp_ota_set_boot_partition(m_update_partition) != ESP_OK) [[unlikely]] {
-      m_is_running = false;
+      reset_state();
       return false;
     }
 
-    m_is_running = false;
+    reset_state();
 
     return true;
   }
@@ -116,10 +134,7 @@ class OTAManager {
       esp_ota_abort(m_update_handle);
     }
 
-    m_is_running = false;
-    m_update_handle = 0;
-    m_update_partition = nullptr;
-    m_firmware_size = 0;
+    reset_state();
   }
 
   [[noreturn]] static auto reboot() -> void { esp_restart(); }

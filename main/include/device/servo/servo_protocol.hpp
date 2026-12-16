@@ -55,12 +55,10 @@ class ServoProtocol {
       return false;
     }
 
-    if (!m_driver_power.enable()) [[unlikely]] {
-      return false;
-    }
-
     return true;
   }
+
+  auto enable_power() noexcept -> bool { return m_driver_power.enable(); }
 
   auto disable_power() noexcept -> void { m_driver_power.disable(); }
 
@@ -68,7 +66,9 @@ class ServoProtocol {
   auto send_message(ServoMessage<ParamSize> const& message) const noexcept -> bool {
     static constexpr std::size_t packet_size{ServoMessage<ParamSize>::total_size};
 
-    m_driver_uart.flush();
+    if (!m_driver_uart.flush()) [[unlikely]] {
+      return false;
+    }
 
     if (int const written_bytes = m_driver_uart.write(message.to_array()); std::cmp_less(written_bytes, packet_size)) [[unlikely]] {
       m_driver_uart.flush();
@@ -81,7 +81,7 @@ class ServoProtocol {
   template <std::size_t PayloadSize>
   auto receive_message(ServoMessage<PayloadSize>& message) noexcept -> bool {
     static constexpr std::size_t package_size = ServoMessage<PayloadSize>::total_size;
-    static constexpr std::uint16_t read_timeout_ms{10};
+    static constexpr std::uint16_t read_timeout_ms{3};
 
     std::array<std::uint8_t, package_size> response_bytes{};
 
@@ -98,18 +98,6 @@ class ServoProtocol {
     }
 
     message = response_message;
-
-    if (auto const current_status = static_cast<ServoError>(response_message.instruction_or_status); current_status != ServoError::None) {
-      if (hasError(current_status, ServoError::InvalidCmd)) {
-        return false;
-      }
-      if (hasError(current_status, ServoError::Checksum)) {
-        return false;
-      }
-      if (hasError(current_status, ServoError::Range)) {
-        return false;
-      }
-    }
 
     return true;
   }

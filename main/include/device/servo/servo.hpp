@@ -39,7 +39,8 @@ class Servo {
 
   common::AtomicContainer<type::ServoCalibrationData> m_calibration_data{};
 
-  [[nodiscard]] static constexpr auto parse_status_errors(std::uint8_t const instruction_or_status) noexcept -> type::SystemError {
+  [[nodiscard]] static constexpr auto parse_status_errors(std::uint8_t const instruction_or_status,
+                                                          type::SystemError const protocol_error) noexcept -> type::SystemError {
     auto const current_status = static_cast<ServoError>(instruction_or_status);
     if (current_status == ServoError::None) {
       return type::SystemError::None;
@@ -57,6 +58,10 @@ class Servo {
     }
     if (hasError(current_status, ServoError::Overload)) {
       system_error = system_error | type::SystemError::ServoOverload;
+    }
+    if (hasError(current_status, ServoError::InvalidCmd) || hasError(current_status, ServoError::Checksum) ||
+        hasError(current_status, ServoError::Range)) {
+      system_error = system_error | protocol_error;
     }
 
     return system_error;
@@ -84,6 +89,7 @@ class Servo {
   }
 
   auto set_calibration(type::ServoCalibrationData const& calibration_data) noexcept -> void { m_calibration_data.store(calibration_data); }
+  [[nodiscard]] auto enable_power() noexcept -> type::SystemError { return m_protocol.enable_power() ? type::SystemError::None : type::SystemError::ServoInitFailed; }
   auto disable_power() noexcept -> void { m_protocol.disable_power(); }
 
   [[nodiscard]] auto set_position(type::Position const target_position) noexcept -> type::SystemError {
@@ -110,7 +116,7 @@ class Servo {
       return type::SystemError::ServoReadFailed;
     }
 
-    return parse_status_errors(response_message.instruction_or_status);
+    return parse_status_errors(response_message.instruction_or_status, type::SystemError::ServoWriteFailed);
   }
 
   [[nodiscard]] auto get_telemetry(type::ServoTelemetry& telemetry) noexcept -> type::SystemError {
@@ -141,7 +147,7 @@ class Servo {
     std::uint16_t const raw_current = common::as_ulong(response.payload[30], response.payload[29]) & 0x7FFF;
     telemetry.current = common::calculateValueMultiply10(raw_current);
 
-    return parse_status_errors(response.instruction_or_status);
+    return parse_status_errors(response.instruction_or_status, type::SystemError::ServoReadFailed);
   }
 };
 

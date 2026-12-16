@@ -19,20 +19,23 @@
 #pragma once
 
 #include <NimBLECharacteristic.h>
-#include <cstring>
 
 #include "common/atomic_container.hpp"
+#include "common/serialize.hpp"
 #include "config/constants.hpp"
+#include "type/dto.hpp"
 #include "type/ota.hpp"
-#include "type/telemetry.hpp"
 
 namespace bluetooth::callback {
 
 class OTACallback : public NimBLECharacteristicCallbacks {
-  common::AtomicContainer<type::OTAChunk<constants::bluetooth::OTAPayloadSize>>& m_container;
+  using ChunkType = type::OTAChunk<constants::bluetooth::OTAPayloadSize>;
+  using ChunkDto = type::dto::OTAChunkDTO<constants::bluetooth::OTAPayloadSize>;
+
+  common::AtomicContainer<ChunkType>& m_container;
 
  public:
-  constexpr explicit OTACallback(common::AtomicContainer<type::OTAChunk<constants::bluetooth::OTAPayloadSize>>& container) noexcept : m_container(container) {}
+  constexpr explicit OTACallback(common::AtomicContainer<ChunkType>& container) noexcept : m_container(container) {}
 
   OTACallback(OTACallback const&) noexcept = delete;
   auto operator=(OTACallback const&) noexcept -> OTACallback& = delete;
@@ -44,23 +47,13 @@ class OTACallback : public NimBLECharacteristicCallbacks {
 
   auto onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) -> void override {
     auto const value = characteristic->getValue();
-    if (value.size() != sizeof(type::dto::OTAChunkDTO<constants::bluetooth::OTAPayloadSize>)) [[unlikely]] {
+
+    ChunkDto chunk_dto{};
+    if (!common::decode(value.data(), value.size(), chunk_dto)) [[unlikely]] {
       return;
     }
 
-    type::dto::OTAChunkDTO<constants::bluetooth::OTAPayloadSize> chunk_dto{};
-    std::memcpy(&chunk_dto, value.data(), sizeof(chunk_dto));
-
-    auto const [firmware_size, total, index, data] = chunk_dto;
-
-    auto const chunk = type::OTAChunk{
-        .firmware_size = firmware_size,
-        .chunk_total = total,
-        .chunk_index = index,
-        .payload = data,
-    };
-
-    m_container.store(chunk);
+    m_container.store(ChunkType::from_dto(chunk_dto));
   }
 };
 

@@ -25,7 +25,7 @@
 #include "type/control.hpp"
 #include "type/type.hpp"
 
-class ControllerCruise {
+class CruiseController {
   static constexpr float filter_alpha{0.10f};
   static constexpr pid_ctrl_parameter_f_t pid_config_default{
       .kp = 0.0f,
@@ -33,8 +33,8 @@ class ControllerCruise {
       .kd = 0.0f,
       .max_output = 0.0f,
       .min_output = 0.0f,
-      .max_integral = 0.0f,
-      .min_integral = 0.0f,
+      .max_integral = 100000.0f,
+      .min_integral = -100000.0f,
       .cal_type = PID_CAL_TYPE_INCREMENTAL,
   };
   static constexpr pid_ctrl_config_f_t pid_config_init{
@@ -76,6 +76,12 @@ class ControllerCruise {
     return driver_position;
   }
 
+  auto reset_pid_state(type::Speed const current_speed, type::Position const driver_position) noexcept -> void {
+    m_target_position.store(driver_position);
+    m_filtered_speed = current_speed.as<float>();
+    pid_reset_ctrl_block_f(m_pid_handle);
+  }
+
   auto process_active_cruise(type::Position const driver_position, type::Speed const current_speed, type::Cruise const& control) noexcept -> type::Position {
     if (m_pid_handle == nullptr) [[unlikely]] {
       return process_inactive_cruise(driver_position);
@@ -85,14 +91,10 @@ class ControllerCruise {
       m_need_reset.store(false);
       m_need_position_reset.store(false);
       m_target_speed.store(current_speed);
-      m_target_position.store(driver_position);
-      m_filtered_speed = current_speed.as<float>();
-      pid_reset_ctrl_block_f(m_pid_handle);
+      reset_pid_state(current_speed, driver_position);
     } else if (bool const is_position_reset = m_need_position_reset.load(); is_position_reset) {
       m_need_position_reset.store(false);
-      m_target_position.store(driver_position);
-      m_filtered_speed = current_speed.as<float>();
-      pid_reset_ctrl_block_f(m_pid_handle);
+      reset_pid_state(current_speed, driver_position);
     }
 
     type::Speed const target_speed = m_target_speed.load();
@@ -131,17 +133,26 @@ class ControllerCruise {
   }
 
  public:
-  ControllerCruise() noexcept = default;
+  CruiseController() noexcept = default;
 
-  ControllerCruise(ControllerCruise const&) noexcept = delete;
-  auto operator=(ControllerCruise const&) noexcept -> ControllerCruise& = delete;
+  CruiseController(CruiseController const&) noexcept = delete;
+  auto operator=(CruiseController const&) noexcept -> CruiseController& = delete;
 
-  ControllerCruise(ControllerCruise&&) noexcept = delete;
-  auto operator=(ControllerCruise&&) noexcept -> ControllerCruise& = delete;
+  CruiseController(CruiseController&&) noexcept = delete;
+  auto operator=(CruiseController&&) noexcept -> CruiseController& = delete;
 
-  ~ControllerCruise() noexcept = default;
+  ~CruiseController() noexcept {
+    if (m_pid_handle != nullptr) {
+      pid_del_control_block_f(m_pid_handle);
+      m_pid_handle = nullptr;
+    }
+  }
 
   auto init() noexcept -> bool {
+    if (m_pid_handle != nullptr) [[likely]] {
+      return true;
+    }
+
     if (pid_new_control_block_f(&pid_config_init, &m_pid_handle) != ESP_OK) [[unlikely]] {
       return false;
     }

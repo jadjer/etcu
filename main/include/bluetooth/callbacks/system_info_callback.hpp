@@ -21,6 +21,7 @@
 #include <NimBLECharacteristic.h>
 
 #include "common/to_fixed_string.hpp"
+#include "type/dto.hpp"
 
 namespace bluetooth::callback {
 

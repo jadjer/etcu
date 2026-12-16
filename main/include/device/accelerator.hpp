@@ -39,6 +39,23 @@ class Accelerator {
 
   common::AtomicContainer<type::AcceleratorCalibrationData> m_calibration_data{};
 
+  template <std::uint8_t Hall>
+  [[nodiscard]] auto read_average(type::AccPosition& value) const noexcept -> bool {
+    static constexpr std::uint8_t sample_count{4};
+
+    std::uint32_t sum{0};
+    for (std::uint8_t i = 0; i < sample_count; i++) {
+      type::AccPosition sample;
+      if (!m_driver_adc.template get_value<Hall>(sample)) [[unlikely]] {
+        return false;
+      }
+      sum += sample.get();
+    }
+
+    value = type::AccPosition{static_cast<float>(sum) / static_cast<float>(sample_count)};
+    return true;
+  }
+
  public:
   explicit Accelerator(Driver& driver_adc) noexcept : m_driver_adc(driver_adc) {}
 
@@ -77,23 +94,17 @@ class Accelerator {
 
     type::AcceleratorCalibrationData const calibration_data = m_calibration_data.load();
 
-    type::AccPosition adc_value_a;
-    {
-      if (!m_driver_adc.template get_value<hall_a>(adc_value_a)) [[unlikely]] {
-        return type::SystemError::AcceleratorReadFailed;
-      }
-
-      telemetry.hall_a = adc_value_a;
+    type::AccPosition adc_value_a{};
+    if (!read_average<hall_a>(adc_value_a)) [[unlikely]] {
+      return type::SystemError::AcceleratorReadFailed;
     }
+    telemetry.hall_a = adc_value_a;
 
-    type::AccPosition adc_value_b;
-    {
-      if (!m_driver_adc.template get_value<hall_b>(adc_value_b)) [[unlikely]] {
-        return type::SystemError::AcceleratorReadFailed;
-      }
-
-      telemetry.hall_b = adc_value_b;
+    type::AccPosition adc_value_b{};
+    if (!read_average<hall_b>(adc_value_b)) [[unlikely]] {
+      return type::SystemError::AcceleratorReadFailed;
     }
+    telemetry.hall_b = adc_value_b;
 
     type::Position const pos_a = common::map_range(adc_value_a, calibration_data.hall_a.min, calibration_data.hall_a.max, value_min, value_max);
     type::Position const pos_b = common::map_range(adc_value_b, calibration_data.hall_b.min, calibration_data.hall_b.max, value_min, value_max);

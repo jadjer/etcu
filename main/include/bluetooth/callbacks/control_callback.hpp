@@ -19,9 +19,9 @@
 #pragma once
 
 #include <NimBLECharacteristic.h>
-#include <cstring>
 
 #include "common/atomic_container.hpp"
+#include "common/serialize.hpp"
 #include "type/control.hpp"
 
 namespace bluetooth::callback {
@@ -43,9 +43,7 @@ class ControlCallback : public NimBLECharacteristicCallbacks {
 
   auto onRead(NimBLECharacteristic* characteristic, NimBLEConnInfo&) -> void override {
     type::Control const control = m_container.load();
-    type::dto::ControlDTO const control_dto = control.to_dto();
-
-    characteristic->setValue(control_dto);
+    characteristic->setValue(control.to_dto());
   }
 
   auto onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) -> void override {
@@ -54,29 +52,13 @@ class ControlCallback : public NimBLECharacteristicCallbacks {
     }
 
     auto const value = characteristic->getValue();
-    if (value.size() != sizeof(type::dto::ControlDTO)) [[unlikely]] {
+
+    type::dto::ControlDTO control_dto{};
+    if (!common::decode(value.data(), value.size(), control_dto)) [[unlikely]] {
       return;
     }
 
-    type::dto::ControlDTO control_dto{};
-    std::memcpy(&control_dto, value.data(), sizeof(control_dto));
-
-    auto const [cruise, servo_min, servo_max, accelerator_min, accelerator_max] = control_dto;
-
-    type::Control const control{
-        .version = type::Control::current_version,
-        .cruise =
-            type::Cruise{
-                .rpm = {.min = cruise.rpm_min, .max = cruise.rpm_max},
-                .pid = {.p = cruise.p, .i = cruise.i, .d = cruise.d},
-                .speed = {.min = cruise.speed_min, .max = cruise.speed_max},
-                .limiter_up = cruise.limiter_up,
-                .limiter_down = cruise.limiter_down,
-            },
-        .servo = {.min = servo_min, .max = servo_max},
-        .accelerator = {.min = accelerator_min, .max = accelerator_max},
-    };
-
+    type::Control const control = type::Control::from_dto(control_dto);
     if (!control.is_valid()) [[unlikely]] {
       return;
     }

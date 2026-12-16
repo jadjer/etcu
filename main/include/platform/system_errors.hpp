@@ -25,6 +25,14 @@
 class SystemErrors {
   std::atomic<type::SystemError> m_errors_mask{type::SystemError::None};
 
+  template <typename Fn>
+  auto modify(Fn&& fn) noexcept -> void {
+    type::SystemError current = m_errors_mask.load(std::memory_order_acquire);
+
+    while (!m_errors_mask.compare_exchange_weak(current, fn(current), std::memory_order_acq_rel, std::memory_order_acquire)) {
+    }
+  }
+
  public:
   constexpr SystemErrors() noexcept = default;
 
@@ -37,14 +45,9 @@ class SystemErrors {
   constexpr ~SystemErrors() noexcept = default;
 
   auto update(type::SystemError const device_mask, type::SystemError const active_errors) noexcept -> void {
-    type::SystemError current = m_errors_mask.load(std::memory_order_acquire);
-
-    while (true) {
-      if (type::SystemError const next = (current & ~device_mask) | (active_errors & device_mask);
-          m_errors_mask.compare_exchange_weak(current, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
-        break;
-      }
-    }
+    modify([device_mask, active_errors](type::SystemError const current) noexcept {
+      return (current & ~device_mask) | (active_errors & device_mask);
+    });
   }
 
   auto set(type::SystemError const active_errors) noexcept -> void {
@@ -52,14 +55,7 @@ class SystemErrors {
       return;
     }
 
-    type::SystemError current = m_errors_mask.load(std::memory_order_acquire);
-
-    while (true) {
-      if (type::SystemError const next = current | active_errors;
-          m_errors_mask.compare_exchange_weak(current, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
-        break;
-      }
-    }
+    modify([active_errors](type::SystemError const current) noexcept { return current | active_errors; });
   }
 
   auto clear(type::SystemError const active_errors) noexcept -> void {
@@ -67,14 +63,7 @@ class SystemErrors {
       return;
     }
 
-    type::SystemError current = m_errors_mask.load(std::memory_order_acquire);
-
-    while (true) {
-      if (type::SystemError const next = current & ~active_errors;
-          m_errors_mask.compare_exchange_weak(current, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
-        break;
-      }
-    }
+    modify([active_errors](type::SystemError const current) noexcept { return current & ~active_errors; });
   }
 
   auto reset() noexcept -> void { m_errors_mask.store(type::SystemError::None, std::memory_order_release); }

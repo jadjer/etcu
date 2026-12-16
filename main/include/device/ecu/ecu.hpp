@@ -67,7 +67,6 @@ class ECU {
   static constexpr std::uint8_t header{0x72};
   static constexpr std::uint8_t response_header{0x02};
   static constexpr std::size_t table_count{3};
-  static constexpr std::size_t header_size{2};
   static constexpr std::size_t payload_size{17};
   static constexpr std::uint8_t wait_begin_ms{200};
   static constexpr std::array<std::uint8_t, table_count> supported_tables{0x10, 0x11, 0xD1};
@@ -78,6 +77,26 @@ class ECU {
   EngineData m_engine_data{};
   std::span<std::uint8_t const> m_active_tables{};
   std::array<std::uint8_t, table_count> m_active_tables_buffer{};
+
+  template <std::size_t ResponseSize>
+  [[nodiscard]] auto read_table(std::uint8_t const table,
+                                std::uint8_t const offset,
+                                std::uint8_t const size,
+                                ECUMessage<ResponseSize>& response) noexcept -> bool {
+    static constexpr std::uint8_t request_size{0x03};
+
+    std::array<std::uint8_t, request_size> const payload{table, offset, size};
+
+    if (ECUMessage const request{header, ECUMode::READ_RANGE, payload}; !m_protocol.send_message(request)) [[unlikely]] {
+      return false;
+    }
+
+    if (!m_protocol.receive_message(response) || response.header != response_header) [[unlikely]] {
+      return false;
+    }
+
+    return true;
+  }
 
   auto connect() noexcept -> bool {
     if (m_is_connected) [[likely]]
@@ -93,9 +112,14 @@ class ECU {
       return false;
     }
 
-    m_is_connected = true;
-
     detect_tables();
+
+    if (m_active_tables.empty()) [[unlikely]] {
+      (void)m_protocol.end();
+      return false;
+    }
+
+    m_is_connected = true;
 
     return true;
   }
@@ -107,13 +131,7 @@ class ECU {
     std::size_t found_count = 0;
 
     for (std::uint8_t const table : supported_tables) {
-      std::array const payload{table, probe_offset, probe_size};
-
-      if (ECUMessage const request{header, ECUMode::READ_RANGE, payload}; !m_protocol.send_message(request)) {
-        continue;
-      }
-
-      if (ECUMessage<header_size + probe_size> response{}; m_protocol.receive_message(response) && response.header == response_header) {
+      if (ECUMessage<probe_size> response{}; read_table(table, probe_offset, probe_size, response)) {
         m_active_tables_buffer[found_count++] = table;
       }
     }
@@ -125,15 +143,9 @@ class ECU {
     static constexpr std::uint8_t payload_offset{0x00};
 
     for (std::uint8_t const table : m_active_tables) {
-      std::array const payload{table, payload_offset, common::as_byte(payload_size)};
+      ECUMessage<payload_size> response{};
 
-      if (ECUMessage const request{header, ECUMode::READ_RANGE, payload}; !m_protocol.send_message(request)) [[unlikely]] {
-        return false;
-      }
-
-      ECUMessage<header_size + payload_size> response{};
-
-      if (!m_protocol.receive_message(response) || response.header != response_header) [[unlikely]] {
+      if (!read_table(table, payload_offset, common::as_byte(payload_size), response)) [[unlikely]] {
         return false;
       }
 
@@ -143,28 +155,28 @@ class ECU {
     return true;
   }
 
-  auto parse_table_data(std::uint8_t const table, std::array<std::uint8_t, header_size + payload_size> const& payload) noexcept -> void {
+  auto parse_table_data(std::uint8_t const table, std::array<std::uint8_t, payload_size> const& payload) noexcept -> void {
     switch (table) {
       case 0x10:
       case 0x11:
-        m_engine_data.rpm = common::as_ulong(payload[header_size + 0], payload[header_size + 1]);
-        m_engine_data.tps_voltage = common::calculateValueDivide256(payload[header_size + 2]);
-        m_engine_data.tps_percent = common::calculateValueDivide16(payload[header_size + 3]);
-        m_engine_data.ect_voltage = common::calculateValueDivide256(payload[header_size + 4]);
-        m_engine_data.ect_temp = common::calculateValueMinus40(payload[header_size + 5]);
-        m_engine_data.iat_voltage = common::calculateValueDivide256(payload[header_size + 6]);
-        m_engine_data.iat_temp = common::calculateValueMinus40(payload[header_size + 7]);
-        m_engine_data.map_voltage = common::calculateValueDivide256(payload[header_size + 8]);
-        m_engine_data.map_pressure = payload[header_size + 9];
-        m_engine_data.battery_voltage = common::calculateValueDivide10(payload[header_size + 12]);
-        m_engine_data.speed = payload[header_size + 13];
-        m_engine_data.fuel_inject = common::as_ulong(payload[header_size + 14], payload[header_size + 15]);
-        m_engine_data.ignition_advance = payload[header_size + 16];
+        m_engine_data.rpm = common::as_ulong(payload[0], payload[1]);
+        m_engine_data.tps_voltage = common::calculateValueDivide256(payload[2]);
+        m_engine_data.tps_percent = common::calculateValueDivide16(payload[3]);
+        m_engine_data.ect_voltage = common::calculateValueDivide256(payload[4]);
+        m_engine_data.ect_temp = common::calculateValueMinus40(payload[5]);
+        m_engine_data.iat_voltage = common::calculateValueDivide256(payload[6]);
+        m_engine_data.iat_temp = common::calculateValueMinus40(payload[7]);
+        m_engine_data.map_voltage = common::calculateValueDivide256(payload[8]);
+        m_engine_data.map_pressure = payload[9];
+        m_engine_data.battery_voltage = common::calculateValueDivide10(payload[12]);
+        m_engine_data.speed = payload[13];
+        m_engine_data.fuel_inject = common::as_ulong(payload[14], payload[15]);
+        m_engine_data.ignition_advance = payload[16];
         break;
 
       case 0xD1:
-        m_engine_data.state = static_cast<EngineState>(payload[header_size + 0]);
-        m_engine_data.is_running = payload[header_size + 4] != 0;
+        m_engine_data.state = static_cast<EngineState>(payload[0]);
+        m_engine_data.is_running = payload[4] != 0;
         break;
 
       default:
@@ -209,33 +221,25 @@ class ECU {
   }
 
   auto get_telemetry(type::ECUTelemetry& telemetry) const noexcept -> bool {
-    telemetry.is_connected = m_is_connected;
-
-    if (!m_is_connected) {
-      telemetry.is_started = false;
+    if (!m_is_connected) [[unlikely]] {
+      telemetry = type::ECUTelemetry{};
       telemetry.is_neutral = true;
-
-      telemetry.rpm = type::RPM{0};
-      telemetry.speed = type::Speed{0};
-      telemetry.map = type::Pressure{0};
-      telemetry.tps = type::Position{0};
-      telemetry.battery = type::Voltage{0};
-      telemetry.air = type::Temperature{0};
-      telemetry.coolant = type::Temperature{0};
-
       return true;
     }
 
-    telemetry.is_started = m_engine_data.is_running;
-    telemetry.is_neutral = m_engine_data.state != EngineState::GEAR_ON;
+    telemetry = type::ECUTelemetry{
+        .is_connected = true,
+        .is_started = m_engine_data.is_running,
+        .is_neutral = m_engine_data.state != EngineState::GEAR_ON,
 
-    telemetry.rpm = type::RPM{m_engine_data.rpm};
-    telemetry.speed = type::Speed{m_engine_data.speed};
-    telemetry.map = type::Pressure{m_engine_data.map_pressure};
-    telemetry.tps = type::Position{static_cast<std::int32_t>(std::roundf(static_cast<float>(m_engine_data.tps_percent)))};
-    telemetry.battery = type::Voltage{m_engine_data.battery_voltage};
-    telemetry.air = type::Temperature{m_engine_data.iat_temp};
-    telemetry.coolant = type::Temperature{m_engine_data.ect_temp};
+        .rpm = type::RPM{m_engine_data.rpm},
+        .battery = type::Voltage{m_engine_data.battery_voltage},
+        .speed = type::Speed{m_engine_data.speed},
+        .map = type::Pressure{m_engine_data.map_pressure},
+        .tps = type::Position{static_cast<std::int32_t>(std::roundf(static_cast<float>(m_engine_data.tps_percent)))},
+        .air = type::Temperature{m_engine_data.iat_temp},
+        .coolant = type::Temperature{m_engine_data.ect_temp},
+    };
 
     return true;
   }

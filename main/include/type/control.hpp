@@ -81,6 +81,16 @@ struct Cruise {
     };
   }
 
+  [[nodiscard]] static constexpr auto from_dto(dto::CruiseDTO const& data) noexcept -> Cruise {
+    return Cruise{
+        .rpm = {.min = data.rpm_min, .max = data.rpm_max},
+        .pid = {.p = data.p, .i = data.i, .d = data.d},
+        .speed = {.min = data.speed_min, .max = data.speed_max},
+        .limiter_up = data.limiter_up,
+        .limiter_down = data.limiter_down,
+    };
+  }
+
   [[nodiscard]] auto operator<=>(Cruise const&) const = default;
 };
 
@@ -129,6 +139,15 @@ struct Control {
         .servo_max = servo.max.get(),
         .accelerator_min = accelerator.min.get(),
         .accelerator_max = accelerator.max.get(),
+    };
+  }
+
+  [[nodiscard]] static constexpr auto from_dto(dto::ControlDTO const& data) noexcept -> Control {
+    return Control{
+        .version = current_version,
+        .cruise = Cruise::from_dto(data.cruise),
+        .servo = {.min = data.servo_min, .max = data.servo_max},
+        .accelerator = {.min = data.accelerator_min, .max = data.accelerator_max},
     };
   }
 

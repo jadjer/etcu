@@ -29,6 +29,7 @@
 #include "bluetooth/callbacks/server_callback.hpp"
 #include "bluetooth/callbacks/system_info_callback.hpp"
 #include "common/atomic_container.hpp"
+#include "common/scoped_lock.hpp"
 #include "config/constants.hpp"
 #include "type/calibration.hpp"
 #include "type/control.hpp"
@@ -38,15 +39,7 @@
 namespace bluetooth {
 
 class BLEManager {
-  struct ScopedLock {
-    SemaphoreHandle_t semaphore;
-
-    explicit ScopedLock(SemaphoreHandle_t const sem) noexcept : semaphore{sem} { xSemaphoreTake(semaphore, portMAX_DELAY); }
-    ~ScopedLock() noexcept { xSemaphoreGive(semaphore); }
-
-    ScopedLock(ScopedLock const&) = delete;
-    auto operator=(ScopedLock const&) -> ScopedLock& = delete;
-  };
+  static constexpr TickType_t lock_timeout_ticks{pdMS_TO_TICKS(20)};
 
   NimBLEServer* m_server{nullptr};
   NimBLECharacteristic* m_ota_characteristic{nullptr};
@@ -63,6 +56,32 @@ class BLEManager {
   callback::CalibrationCallback m_calibration_callback;
 
   mutable SemaphoreHandle_t m_send_mutex{nullptr};
+
+  template <typename T>
+  [[nodiscard]] auto notify_characteristic(NimBLECharacteristic* const characteristic, T const& data) const noexcept -> type::SystemError {
+    if (!isConnected()) {
+      return type::SystemError::BluetoothConnFailed;
+    }
+
+    if (characteristic == nullptr) {
+      return type::SystemError::BluetoothInitFailed;
+    }
+
+    if (m_send_mutex == nullptr) [[unlikely]] {
+      return type::SystemError::BluetoothInitFailed;
+    }
+
+    common::ScopedLock const lock{m_send_mutex, lock_timeout_ticks};
+    if (!lock.is_locked()) [[unlikely]] {
+      return type::SystemError::BluetoothSendFailed;
+    }
+
+    if (!characteristic->notify(data)) [[unlikely]] {
+      return type::SystemError::BluetoothSendFailed;
+    }
+
+    return type::SystemError::None;
+  }
 
  public:
   explicit BLEManager(common::AtomicContainer<type::Control>& control,
@@ -165,91 +184,19 @@ class BLEManager {
   [[nodiscard]] auto mtu() const noexcept -> std::uint16_t { return m_server_callback.getMtu(); }
 
   [[nodiscard]] auto send_telemetry(type::SystemTelemetry const& data) const noexcept -> type::SystemError {
-    if (!isConnected()) {
-      return type::SystemError::BluetoothConnFailed;
-    }
-
-    if (m_telemetry_characteristic == nullptr) {
-      return type::SystemError::BluetoothInitFailed;
-    }
-
-    if (m_send_mutex == nullptr) [[unlikely]] {
-      return type::SystemError::BluetoothInitFailed;
-    }
-
-    ScopedLock const lock{m_send_mutex};
-
-    if (type::dto::SystemTelemetryDTO const system_telemetry = data.to_dto(); !m_telemetry_characteristic->notify(system_telemetry)) [[unlikely]] {
-      return type::SystemError::BluetoothSendFailed;
-    }
-
-    return type::SystemError::None;
+    return notify_characteristic(m_telemetry_characteristic, data.to_dto());
   }
 
   [[nodiscard]] auto send_ota_status(type::OTAStatus const status) const noexcept -> type::SystemError {
-    if (!isConnected()) {
-      return type::SystemError::BluetoothConnFailed;
-    }
-
-    if (m_ota_characteristic == nullptr) {
-      return type::SystemError::BluetoothInitFailed;
-    }
-
-    if (m_send_mutex == nullptr) [[unlikely]] {
-      return type::SystemError::BluetoothInitFailed;
-    }
-
-    ScopedLock const lock{m_send_mutex};
-
-    if (!m_ota_characteristic->notify(status)) [[unlikely]] {
-      return type::SystemError::BluetoothSendFailed;
-    }
-
-    return type::SystemError::None;
+    return notify_characteristic(m_ota_characteristic, status);
   }
 
   [[nodiscard]] auto send_control(type::Control const& control) const noexcept -> type::SystemError {
-    if (!isConnected()) {
-      return type::SystemError::BluetoothConnFailed;
-    }
-
-    if (m_control_characteristic == nullptr) {
-      return type::SystemError::BluetoothInitFailed;
-    }
-
-    if (m_send_mutex == nullptr) [[unlikely]] {
-      return type::SystemError::BluetoothInitFailed;
-    }
-
-    ScopedLock const lock{m_send_mutex};
-
-    if (type::dto::ControlDTO const control_dto = control.to_dto(); !m_control_characteristic->notify(control_dto)) [[unlikely]] {
-      return type::SystemError::BluetoothSendFailed;
-    }
-
-    return type::SystemError::None;
+    return notify_characteristic(m_control_characteristic, control.to_dto());
   }
 
   [[nodiscard]] auto send_warning(type::Warning const& warning) const noexcept -> type::SystemError {
-    if (!isConnected()) {
-      return type::SystemError::BluetoothConnFailed;
-    }
-
-    if (m_warning_characteristic == nullptr) {
-      return type::SystemError::BluetoothInitFailed;
-    }
-
-    if (m_send_mutex == nullptr) [[unlikely]] {
-      return type::SystemError::BluetoothInitFailed;
-    }
-
-    ScopedLock const lock{m_send_mutex};
-
-    if (!m_warning_characteristic->notify(warning)) [[unlikely]] {
-      return type::SystemError::BluetoothSendFailed;
-    }
-
-    return type::SystemError::None;
+    return notify_characteristic(m_warning_characteristic, warning);
   }
 };
 

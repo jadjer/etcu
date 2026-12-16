@@ -19,8 +19,11 @@
 #pragma once
 
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <concepts>
 #include <type_traits>
+
+#include "common/scoped_lock.hpp"
 
 namespace common {
 
@@ -32,18 +35,29 @@ class AtomicContainer {
 
  private:
   T m_data{};
-  mutable portMUX_TYPE m_lock = portMUX_INITIALIZER_UNLOCKED;
+  mutable StaticSemaphore_t m_mutex_buffer{};
+  mutable SemaphoreHandle_t m_mutex{nullptr};
 
   CallbackType m_on_store_callback{nullptr};
   void* m_callback_context{nullptr};
 
- public:
-  AtomicContainer() noexcept = default;
+  auto create_mutex() noexcept -> void { m_mutex = xSemaphoreCreateMutexStatic(&m_mutex_buffer); }
 
-  explicit AtomicContainer(T const& initial_data) noexcept : m_data(initial_data) {}
+  auto notify(T const& data) const noexcept -> void {
+    if (m_on_store_callback != nullptr) [[likely]] {
+      m_on_store_callback(m_callback_context, data);
+    }
+  }
+
+ public:
+  AtomicContainer() noexcept { create_mutex(); }
+
+  explicit AtomicContainer(T const& initial_data) noexcept : m_data(initial_data) { create_mutex(); }
 
   explicit AtomicContainer(T const& initial_data, CallbackType const callback, void* const context) noexcept
-      : m_data(initial_data), m_on_store_callback(callback), m_callback_context(context) {}
+      : m_data(initial_data), m_on_store_callback(callback), m_callback_context(context) {
+    create_mutex();
+  }
 
   AtomicContainer(AtomicContainer const&) = delete;
   auto operator=(AtomicContainer const&) -> AtomicContainer& = delete;
@@ -54,20 +68,36 @@ class AtomicContainer {
   ~AtomicContainer() = default;
 
   [[nodiscard]] auto load() const noexcept -> T {
-    portENTER_CRITICAL(&m_lock);
-    T data = m_data;
-    portEXIT_CRITICAL(&m_lock);
-    return data;
+    ScopedLock const lock{m_mutex};
+    return m_data;
   }
 
   auto store(T const& data) noexcept -> void {
-    portENTER_CRITICAL(&m_lock);
-    m_data = data;
-    portEXIT_CRITICAL(&m_lock);
-
-    if (m_on_store_callback != nullptr) [[likely]] {
-      m_on_store_callback(m_callback_context, data);
+    {
+      ScopedLock const lock{m_mutex};
+      m_data = data;
     }
+
+    notify(data);
+  }
+
+  template <typename Fn>
+    requires std::invocable<Fn, T&> && std::same_as<std::invoke_result_t<Fn, T&>, bool>
+  auto update(Fn&& fn) noexcept -> bool {
+    bool changed{false};
+    T snapshot{};
+
+    {
+      ScopedLock const lock{m_mutex};
+      changed = fn(m_data);
+      snapshot = m_data;
+    }
+
+    if (changed) {
+      notify(snapshot);
+    }
+
+    return changed;
   }
 };
 

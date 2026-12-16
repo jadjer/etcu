@@ -19,16 +19,30 @@
 #pragma once
 
 #include <NimBLEServer.h>
+#include <esp_log.h>
+#include <esp_random.h>
 #include <atomic>
 #include <cstdint>
 
 namespace bluetooth::callback {
 
 class ServerCallback : public NimBLEServerCallbacks {
-  static constexpr std::uint32_t default_pin{123456};
-
   std::atomic<bool> m_connected{false};
   std::atomic<std::uint16_t> m_mtu{23};
+  std::atomic<std::uint32_t> m_passkey{0};
+
+  [[nodiscard]] auto get_or_create_passkey() noexcept -> std::uint32_t {
+    std::uint32_t passkey = m_passkey.load(std::memory_order_acquire);
+    if (passkey == 0) [[unlikely]] {
+      passkey = 100000U + (esp_random() % 900000U);
+      std::uint32_t expected{0};
+      if (!m_passkey.compare_exchange_strong(expected, passkey, std::memory_order_acq_rel, std::memory_order_acquire)) {
+        passkey = expected;
+      }
+    }
+
+    return passkey;
+  }
 
  public:
   constexpr ServerCallback() noexcept = default;
@@ -51,10 +65,18 @@ class ServerCallback : public NimBLEServerCallbacks {
     m_mtu.store(23, std::memory_order_release);
   }
 
-  auto onPassKeyDisplay() -> std::uint32_t override { return default_pin; }
+  auto onMTUChange(std::uint16_t const mtu, NimBLEConnInfo&) -> void override {
+    m_mtu.store(mtu, std::memory_order_release);
+  }
+
+  auto onPassKeyDisplay() -> std::uint32_t override {
+    std::uint32_t const passkey = get_or_create_passkey();
+    ESP_LOGI("BLE", "Pairing passkey: %06lu", static_cast<unsigned long>(passkey));
+    return passkey;
+  }
 
   void onConfirmPassKey(NimBLEConnInfo& connInfo, std::uint32_t const pin) override {
-    auto const is_pin_match = pin == default_pin;
+    auto const is_pin_match = pin == get_or_create_passkey();
 
     NimBLEDevice::injectConfirmPasskey(connInfo, is_pin_match);
   }

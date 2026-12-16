@@ -4,22 +4,29 @@ menu "ETCU Configuration"
         config ETCU_PIN_BUTTON_MODE
             int "Button Mode Pin"
             default 7
+            range 0 48
 
         config ETCU_PIN_SWITCH_BRAKE
             int "Switch Brake Pin"
             default 15
+            range 0 48
 
         config ETCU_PIN_SWITCH_GUARD
             int "Switch Guard Pin"
             default 16
+            range 0 48
 
         config ETCU_PIN_LED_MODE
             int "Led Mode Pin"
             default 6
+            range 0 48
 
         config ETCU_PIN_POWER_ENABLE
             int "Power Enable Pin"
             default 19
+            range 0 48
+            help
+                GPIO19 is also USB D- on ESP32-S3. Change if native USB is used.
     endmenu
 
     menu "UART Configuration"
@@ -32,10 +39,12 @@ menu "ETCU Configuration"
             config ETCU_UART_SERVO_TX
                 int "Servo TX Pin"
                 default 5
+                range 0 48
 
             config ETCU_UART_SERVO_RX
                 int "Servo RX Pin"
                 default 4
+                range 0 48
 
             config ETCU_UART_SERVO_BAUDRATE
                 int "Servo Baudrate"
@@ -51,10 +60,12 @@ menu "ETCU Configuration"
             config ETCU_UART_ECU_TX
                 int "ECU TX Pin"
                 default 17
+                range 0 48
 
             config ETCU_UART_ECU_RX
                 int "ECU RX Pin"
                 default 18
+                range 0 48
 
             config ETCU_UART_ECU_BAUDRATE
                 int "ECU Baudrate"
@@ -85,6 +96,7 @@ menu "ETCU Configuration"
         config ETCU_ACCELERATOR_MISMATCH
             int "Hall Mismatch"
             default 100
+            range 0 1000
             help
                 Mismatch Threshold Between Hall's sensors.
     endmenu

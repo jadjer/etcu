@@ -22,21 +22,21 @@
 
 namespace common {
 
-static auto calculateValueDivide256(std::uint16_t const value) -> float { return static_cast<float>(value) * 5.0f / 256.0f; }
+[[nodiscard]] inline constexpr auto calculateValueDivide256(std::uint16_t const value) noexcept -> float { return static_cast<float>(value) * 5.0f / 256.0f; }
 
-static auto calculateValueMinus40(std::uint8_t const value) -> std::int32_t {
+[[nodiscard]] inline constexpr auto calculateValueMinus40(std::uint8_t const value) noexcept -> std::int32_t {
   return static_cast<std::int32_t>(value) - 40;
 }
 
-static auto calculateValueDivide16(std::uint16_t const value) -> std::uint8_t {
+[[nodiscard]] inline constexpr auto calculateValueDivide16(std::uint16_t const value) noexcept -> std::uint8_t {
   return value * 10 / 16;
 }
 
-static auto calculateValueDivide10(std::uint8_t const value) -> float {
+[[nodiscard]] inline constexpr auto calculateValueDivide10(std::uint8_t const value) noexcept -> float {
   return static_cast<float>(value) / 10;
 }
 
-static auto calculateValueMultiply10(std::uint16_t const value) -> std::uint32_t {
+[[nodiscard]] inline constexpr auto calculateValueMultiply10(std::uint16_t const value) noexcept -> std::uint32_t {
   return static_cast<std::uint32_t>(value) * 10U;
 }
 

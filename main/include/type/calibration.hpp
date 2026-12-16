@@ -97,6 +97,22 @@ struct Calibration {
     };
   }
 
+  [[nodiscard]] static constexpr auto from_dto(dto::CalibrationDTO const& data) noexcept -> Calibration {
+    return Calibration{
+        .servo =
+            ServoCalibrationData{
+                .version = ServoCalibrationData::current_version,
+                .position = {data.servo_min, data.servo_max},
+            },
+        .accelerator =
+            AcceleratorCalibrationData{
+                .version = AcceleratorCalibrationData::current_version,
+                .hall_a = {.min = data.hall_a_min, .max = data.hall_a_max},
+                .hall_b = {.min = data.hall_b_min, .max = data.hall_b_max},
+            },
+    };
+  }
+
   [[nodiscard]] constexpr auto is_valid() const noexcept -> bool { return servo.is_valid() && accelerator.is_valid(); }
 
   [[nodiscard]] auto operator<=>(Calibration const&) const = default;

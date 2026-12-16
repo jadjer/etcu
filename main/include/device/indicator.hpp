@@ -43,8 +43,16 @@ class Indicator {
   std::size_t m_blink_counter{0};
 
   auto apply_state(bool const state) noexcept -> bool {
+    if (m_current_state == state) [[likely]] {
+      return true;
+    }
+
+    if (!m_driver.set_level(state)) [[unlikely]] {
+      return false;
+    }
+
     m_current_state = state;
-    return m_driver.set_level(state);
+    return true;
   }
 
  public:
@@ -65,7 +73,10 @@ class Indicator {
       return type::SystemError::IndicatorInitFailed;
     }
 
-    apply_state(false);
+    m_current_state = false;
+    if (!m_driver.set_level(false)) [[unlikely]] {
+      return type::SystemError::IndicatorInitFailed;
+    }
 
     return type::SystemError::None;
   }

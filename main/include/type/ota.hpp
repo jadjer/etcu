@@ -22,6 +22,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "type/dto.hpp"
+
 namespace type {
 
 template <std::size_t PayloadSize>
@@ -31,6 +33,15 @@ struct OTAChunk {
   std::uint16_t chunk_index{0};
 
   std::array<std::uint8_t, PayloadSize> payload{};
+
+  [[nodiscard]] static constexpr auto from_dto(dto::OTAChunkDTO<PayloadSize> const& data) noexcept -> OTAChunk {
+    return OTAChunk{
+        .firmware_size = data.firmware_size,
+        .chunk_total = data.chunk_total,
+        .chunk_index = data.chunk_index,
+        .payload = data.chunk,
+    };
+  }
 };
 
 }  // namespace type

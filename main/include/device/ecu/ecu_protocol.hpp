@@ -48,7 +48,7 @@ class ECUProtocol {
 
   constexpr ~ECUProtocol() noexcept = default;
 
-  auto init() noexcept -> bool { return m_driver_uart.init() && m_driver_gpio.init(); }
+  auto init() noexcept -> bool { return m_driver_uart.init(); }
 
   auto wakeup() noexcept -> bool {
     static constexpr ECUMessage wakeup{0xFE, ECUMode::WAKE_UP};

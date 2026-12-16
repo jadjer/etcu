@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <esp_adc/adc_oneshot.h>
 #include <array>
 #include <cstdint>
 

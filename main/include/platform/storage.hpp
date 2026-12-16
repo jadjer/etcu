@@ -86,6 +86,10 @@ class Storage {
     static constexpr std::uint32_t data_version{T::current_version};
     static constexpr std::string_view data_name{T::name};
 
+    if (!m_is_open) [[unlikely]] {
+      return false;
+    }
+
     T local_data{};
     std::size_t required_size{data_size};
 
@@ -112,6 +116,10 @@ class Storage {
     static constexpr std::size_t data_size{sizeof(T)};
     static constexpr std::uint32_t data_version{T::current_version};
     static constexpr std::string_view data_name{T::name};
+
+    if (!m_is_open) [[unlikely]] {
+      return false;
+    }
 
     T local_data = data;
 
