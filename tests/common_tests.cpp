@@ -6,18 +6,9 @@
 #include <limits>
 #include <type_traits>
 
-#include "common/bounded_value.hpp"
-#include "common/calculate.hpp"
-#include "common/convert.hpp"
-#include "common/range.hpp"
-#include "common/serialize.hpp"
-#include "common/to_fixed_string.hpp"
-#include "device/button.hpp"
-#include "device/indicator.hpp"
-#include "type/calibration.hpp"
-#include "type/control.hpp"
-#include "type/error.hpp"
-#include "type/ota.hpp"
+import etcu.common;
+import etcu.device;
+import etcu.type;
 
 namespace {
 

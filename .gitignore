@@ -39,3 +39,6 @@
 sdkconfig
 sdkconfig.old
 managed_components/
+
+# C++ modules
+/gcm.cache/

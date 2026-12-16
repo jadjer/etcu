@@ -6,7 +6,7 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -bugprone-macro-parentheses
 WarningsAsErrors: ''
-HeaderFilterRegex: 'main/include/.*'
+HeaderFilterRegex: 'main/(include|src)/.*\.(ixx|cpp)'
 
 CheckOptions:
   - key: readability-identifier-naming.ClassCase

@@ -1,0 +1,76 @@
+// Copyright 2026 Pavel Suprunov
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+module;
+
+#include <atomic>
+#include <concepts>
+#include <cstdint>
+#include <type_traits>
+
+export module etcu.platform.errors;
+
+import etcu.common;
+import etcu.type.core;
+
+export class SystemErrors : private common::NonCopyable {
+  std::atomic<type::SystemError> m_errors_mask{type::SystemError::None};
+
+  template <typename Fn>
+  auto modify(Fn&& fn) noexcept -> void {
+    type::SystemError current = m_errors_mask.load(std::memory_order_acquire);
+
+    while (!m_errors_mask.compare_exchange_weak(current, fn(current), std::memory_order_acq_rel, std::memory_order_acquire)) {
+    }
+  }
+
+ public:
+  constexpr SystemErrors() noexcept = default;
+
+
+
+  constexpr ~SystemErrors() noexcept = default;
+
+  auto update(type::SystemError const device_mask, type::SystemError const active_errors) noexcept -> void {
+    modify([device_mask, active_errors](type::SystemError const current) noexcept {
+      return (current & ~device_mask) | (active_errors & device_mask);
+    });
+  }
+
+  auto set(type::SystemError const active_errors) noexcept -> void {
+    if (active_errors == type::SystemError::None) {
+      return;
+    }
+
+    modify([active_errors](type::SystemError const current) noexcept { return current | active_errors; });
+  }
+
+  auto clear(type::SystemError const active_errors) noexcept -> void {
+    if (active_errors == type::SystemError::None) {
+      return;
+    }
+
+    modify([active_errors](type::SystemError const current) noexcept { return current & ~active_errors; });
+  }
+
+  auto reset() noexcept -> void { m_errors_mask.store(type::SystemError::None, std::memory_order_release); }
+
+  [[nodiscard]] auto has(type::SystemError const err_or_group) const noexcept -> bool {
+    return type::has_error(m_errors_mask.load(std::memory_order_acquire), err_or_group);
+  }
+
+  [[nodiscard]] auto has_any() const noexcept -> bool { return type::has_error(m_errors_mask.load(std::memory_order_acquire)); }
+
+  [[nodiscard]] auto get_error_mask() const noexcept -> type::SystemError { return m_errors_mask.load(std::memory_order_acquire); }
+};
