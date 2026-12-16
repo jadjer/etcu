@@ -14,6 +14,6 @@ project(
         ETCU
         DESCRIPTION "Electronic throttle control unit based on esp32s3"
         HOMEPAGE_URL https://github.com/jadjer/etcu
-        VERSION 1.2.25
+        VERSION 1.2.26
         LANGUAGES CXX
 )
